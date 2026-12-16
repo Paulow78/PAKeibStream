@@ -1,0 +1,466 @@
+/* ==========================================================================
+   Keibstream Cinema OS — Pro Universal Video Player & TV Receiver Overlay
+   ========================================================================== */
+
+.player-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-player);
+  background: #000000;
+  color: #ffffff;
+  display: none;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.player-overlay.open {
+  display: flex;
+}
+
+.player-stage {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+}
+
+.player-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000000;
+}
+
+.player-video.fit-cover {
+  object-fit: cover;
+}
+
+.player-video.fit-stretch {
+  object-fit: fill;
+}
+
+.player-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #000000;
+}
+
+/* Custom WebVTT Subtitle Cue Styling */
+.player-video::cue {
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 1.05em;
+  line-height: 1.4;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+
+/* HUD Top & Bottom Bars */
+.player-hud {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+
+.player-overlay.hud-hidden .player-hud {
+  opacity: 0;
+}
+
+.player-overlay.hud-hidden {
+  cursor: none;
+}
+
+.player-top {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: max(18px, env(safe-area-inset-top, 18px)) 24px 36px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0.35) 65%, transparent 100%);
+}
+
+.player-top-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.player-title-wrap {
+  min-width: 0;
+}
+
+.player-title {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.player-subtitle {
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.player-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Center Big Play / Buffer Feedback */
+.player-center-feedback {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.player-center-feedback.visible {
+  opacity: 1;
+}
+
+.player-center-feedback svg {
+  width: 32px;
+  height: 32px;
+}
+
+.player-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid rgba(255, 255, 255, 0.22);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.85s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Double-tap seek indicator (mobile & keyboard) */
+.seek-toast {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-weight: 700;
+  font-size: 0.95rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.seek-toast.left { left: 10%; }
+.seek-toast.right { right: 10%; }
+.seek-toast.visible { opacity: 1; }
+
+/* Bottom Controls */
+.player-bottom {
+  pointer-events: auto;
+  padding: 36px 24px max(20px, env(safe-area-inset-bottom, 20px));
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.45) 70%, transparent 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Interactive Cinema Timeline */
+.timeline-wrap {
+  position: relative;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.timeline-track {
+  position: relative;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.22);
+  transition: height 0.15s ease;
+}
+
+.timeline-wrap:hover .timeline-track {
+  height: 8px;
+}
+
+.timeline-buffer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.36);
+  width: 0%;
+}
+
+.timeline-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  width: 0%;
+}
+
+.timeline-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.15s ease;
+}
+
+.timeline-wrap:hover .timeline-thumb {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.timeline-tooltip {
+  position: absolute;
+  bottom: 24px;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(12, 14, 18, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: #ffffff;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.timeline-wrap:hover .timeline-tooltip.active {
+  opacity: 1;
+}
+
+.player-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.player-ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.player-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  transition: background var(--dur-fast), transform var(--dur-fast);
+}
+
+.player-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.player-btn.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.player-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.player-pill-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background var(--dur-fast);
+}
+
+.player-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.player-time {
+  font-family: var(--font-mono);
+  font-size: 0.83rem;
+  color: rgba(255, 255, 255, 0.85);
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.volume-slider {
+  width: 84px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Player Settings Popover */
+.player-popover {
+  position: absolute;
+  bottom: 92px;
+  right: 24px;
+  width: min(300px, calc(100vw - 32px));
+  background: rgba(16, 18, 24, 0.96);
+  backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.player-popover.open {
+  display: flex;
+}
+
+.popover-section-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.55);
+  margin-bottom: 6px;
+}
+
+.popover-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.popover-opt {
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.popover-opt.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Casting Active Banner inside Player */
+.player-cast-stage {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  text-align: center;
+  padding: 32px;
+  background: radial-gradient(circle at center, hsla(222, 22%, 14%, 0.96) 0%, #050608 100%);
+}
+
+.player-cast-stage.visible {
+  display: flex;
+}
+
+.player-cast-poster {
+  width: 150px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+  box-shadow: var(--shadow-lg);
+}
+
+/* TV Receiver Mode Fullscreen Banner */
+.tv-receiver-modal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-tv-overlay);
+  background: var(--bg-canvas);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.tv-receiver-modal.open {
+  display: flex;
+}
+
+.tv-receiver-card {
+  width: min(840px, 100%);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  padding: clamp(20px, 3vw, 34px);
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) auto;
+  gap: 28px;
+  align-items: center;
+  box-shadow: var(--shadow-lg);
+}
+
+@media (max-width: 768px) {
+  .volume-slider {
+    display: none;
+  }
+
+  .player-top {
+    padding: 14px 14px 28px;
+  }
+
+  .player-bottom {
+    padding: 28px 14px 16px;
+  }
+
+  .tv-receiver-card {
+    grid-template-columns: 1fr;
+    text-align: center;
+  }
+}

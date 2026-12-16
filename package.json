@@ -1,0 +1,16 @@
+{
+  "name": "keibstream-cinema-os",
+  "version": "3.0.0",
+  "description": "Vidéothèque universelle PWA multiplateforme avec serveur compagnon NAS, WebDAV, Jellyfin, Plex, IPTV, transcodage FFmpeg et diffusion Smart TV (DLNA, AirPlay, Chromecast, Mode TV).",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/server.test.js",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

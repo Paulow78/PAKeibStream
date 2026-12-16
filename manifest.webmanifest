@@ -1,0 +1,60 @@
+{
+  "name": "Keibstream — Vidéothèque Universelle & Diffusion TV",
+  "short_name": "Keibstream",
+  "description": "Votre vidéothèque personnelle multiplateforme avec support NAS, WebDAV, Jellyfin, Plex, IPTV et diffusion universelle vers Smart TV (DLNA, AirPlay, Chromecast, Mode TV).",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#0d0f14",
+  "theme_color": "#0d0f14",
+  "lang": "fr",
+  "categories": ["entertainment", "video", "multimedia"],
+  "icons": [
+    {
+      "src": "assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Mode TV & Récepteur",
+      "short_name": "Mode TV",
+      "description": "Ouvrir l'interface 10-foot pilotable à la télécommande",
+      "url": "./index.html?mode=tv",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Sources NAS & Réseau",
+      "short_name": "NAS",
+      "description": "Gérer vos dossiers NAS, WebDAV, Jellyfin, Plex et IPTV",
+      "url": "./index.html#sources",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Diffusion & Télécommande",
+      "short_name": "Diffuser",
+      "description": "Diffuser vers une Smart TV ou piloter un écran",
+      "url": "./index.html#cast",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ],
+  "share_target": {
+    "action": "./index.html",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  }
+}
