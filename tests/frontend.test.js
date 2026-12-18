@@ -179,6 +179,25 @@ describe('Application : stockage et synchronisation', () => {
     await s.init();
     assert.ok(s.items.some((i) => i.id === 'ks-demo'));
     assert.ok(s.visibleProfiles().length >= 1);
+    // Aucun film du commerce ni lien Google Drive livré avec l'application
+    assert.deepEqual(s.items.map((i) => i.id), ['ks-demo']);
+    assert.ok(s.items.every((i) => !/drive\.google|^assets\/posters\//.test(`${i.url} ${i.poster} ${i.backdrop}`)));
+  });
+
+  it('un appareil existant garde ses films, sans les affiches retirées du dépôt', async () => {
+    localStorage.clear();
+    localStorage.setItem('keibstream_v3_items', JSON.stringify([
+      { id: 'ks-dune-1', title: 'Film perso', url: '1FauxIdentifiantDriveDeTest000000', sourceType: 'drive', poster: 'assets/posters/dune.jpg', backdrop: 'assets/posters/hero-dune.jpg', favorite: true },
+      { id: 'ks-demo', title: 'Démo', url: 'assets/demo/keibstream-demo.mp4', sourceType: 'direct', poster: 'assets/demo/keibstream-demo-poster.jpg' }
+    ]));
+    const s = new storage.StorageStore();
+    await s.init();
+    const kept = s.items.find((i) => i.id === 'ks-dune-1');
+    assert.ok(kept, 'les données de l’utilisateur ne sont pas effacées');
+    assert.equal(kept.favorite, true);
+    assert.equal(kept.poster, '');
+    assert.equal(kept.backdrop, '');
+    assert.equal(s.items.find((i) => i.id === 'ks-demo').poster, 'assets/demo/keibstream-demo-poster.jpg');
   });
 
   it('reprend les données v3 et remplace les démos disparues', async () => {

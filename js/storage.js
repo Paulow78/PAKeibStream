@@ -3,7 +3,7 @@
    Profils, reprises, favoris, fiches modifiées, migration des versions 1 à 3
    ========================================================================== */
 
-import { DEFAULT_CATALOG, DEFAULT_PROFILES, DEFAULT_SETTINGS, RETIRED_DEMO_IDS } from './config.js';
+import { DEFAULT_CATALOG, DEFAULT_PROFILES, DEFAULT_SETTINGS, RETIRED_DEMO_IDS, REMOVED_ASSET_PREFIX } from './config.js';
 import { safeUrl } from './util.js';
 
 const DB_NAME = 'KeibstreamCinemaDB';
@@ -126,6 +126,15 @@ export class StorageStore {
     for (const item of this.items) {
       if (!Array.isArray(item.tags)) { item.tags = []; changed = true; }
       if (!item.userEdited && item.edited) { item.userEdited = item.edited; changed = true; }
+      // Affiches de l'ancien catalogue d'exemple retirées du dépôt : une affiche générée les remplace
+      for (const field of ['poster', 'backdrop']) {
+        if (typeof item[field] === 'string' && item[field].startsWith(REMOVED_ASSET_PREFIX)) { item[field] = ''; changed = true; }
+      }
+      // Démo : nouveau fond sans texte (l'ancien répétait le titre)
+      if (item.id === 'ks-demo' && item.backdrop === 'assets/demo/keibstream-demo.jpg') {
+        item.backdrop = DEFAULT_CATALOG.find((i) => i.id === 'ks-demo').backdrop;
+        changed = true;
+      }
     }
     return changed;
   }
@@ -387,6 +396,7 @@ export class StorageStore {
       backdrop: safeUrl(item.backdrop, { allowDataImage: true }),
       synopsis: item.synopsis || '',
       favorite: Boolean(item.favorite),
+      featured: Boolean(item.featured),
       fileSize: item.fileSize || 0,
       fileName: item.fileName || '',
       addedAt: item.addedAt || Date.now(),

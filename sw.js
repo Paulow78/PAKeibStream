@@ -5,7 +5,7 @@
  * - Jamais de cache pour l'API du serveur, les flux vidéo et les requêtes Range
  */
 
-const CACHE_VERSION = 'keibstream-v4.0.0';
+const CACHE_VERSION = 'keibstream-v4.0.1';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -30,7 +30,7 @@ const SHELL_ASSETS = [
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/favicon-64.png',
-  './assets/demo/keibstream-demo.jpg',
+  './assets/demo/keibstream-demo-backdrop.jpg',
   './assets/demo/keibstream-demo-poster.jpg',
   './assets/demo/keibstream-demo.fr.vtt',
   './assets/demo/keibstream-demo.en.vtt'

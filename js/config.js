@@ -42,12 +42,14 @@ export const DEFAULT_SETTINGS = {
 };
 
 /**
- * Catalogue initial :
- * - une vidéo de démonstration libre de droits livrée avec l'application
- *   (fonctionne hors ligne : lecteur, sous-titres, reprise, diffusion TV).
+ * Catalogue initial : une vidéo de démonstration libre de droits livrée avec
+ * l'application (fonctionne hors ligne : lecteur, sous-titres, reprise, diffusion TV).
+ * Vos propres vidéos viennent de vos sources (NAS, Drive, Jellyfin…), jamais du dépôt.
  */
 // Anciennes démos dont les liens ne fonctionnent plus (remplacées par « ks-demo »)
 export const RETIRED_DEMO_IDS = ['ks-sintel-demo', 'ks-tears-demo'];
+// Affiches de l'ancien catalogue d'exemple, retirées du dépôt
+export const REMOVED_ASSET_PREFIX = 'assets/posters/';
 export const DEFAULT_CATALOG = [
   {
     id: 'ks-demo',
@@ -66,7 +68,7 @@ export const DEFAULT_CATALOG = [
       { label: 'English', lang: 'en', url: 'assets/demo/keibstream-demo.en.vtt' }
     ],
     poster: 'assets/demo/keibstream-demo-poster.jpg',
-    backdrop: 'assets/demo/keibstream-demo.jpg',
+    backdrop: 'assets/demo/keibstream-demo-backdrop.jpg',
     synopsis: 'Courte vidéo libre de droits incluse dans Keibstream : elle fonctionne hors ligne et permet de tester le lecteur, les sous-titres, la reprise de lecture et la diffusion vers une TV.',
     featured: true,
     favorite: true,
