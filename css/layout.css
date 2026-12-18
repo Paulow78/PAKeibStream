@@ -830,3 +830,107 @@
 [data-mode="tv"] .mobile-nav {
   display: none !important;
 }
+
+/* ==========================================================================
+   v4 — Mode TV : la navigation reste toujours visible
+   (correctif : sur une TV au navigateur étroit, la barre latérale était
+   masquée par la règle mobile et la barre du bas par le mode TV, d'où un
+   menu « Sources » inaccessible)
+   ========================================================================== */
+
+@media (max-width: 1024px) {
+  [data-mode="tv"] .app-shell {
+    grid-template-columns: var(--sidebar-collapsed) minmax(0, 1fr);
+  }
+
+  [data-mode="tv"] .sidebar {
+    display: flex;
+  }
+
+  [data-mode="tv"] .mobile-brand {
+    display: none;
+  }
+
+  [data-mode="tv"] .brand-name,
+  [data-mode="tv"] .nav-section-label,
+  [data-mode="tv"] .nav-label,
+  [data-mode="tv"] .nav-badge,
+  [data-mode="tv"] .server-card-text,
+  [data-mode="tv"] .sidebar-toggle {
+    display: none;
+  }
+
+  [data-mode="tv"] .nav-item,
+  [data-mode="tv"] .server-card {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  [data-mode="tv"] .view-container {
+    padding-bottom: 48px;
+  }
+
+  [data-mode="tv"] .toast-stack {
+    bottom: 24px;
+  }
+}
+
+[data-mode="tv"] .nav-item:focus-visible,
+[data-mode="tv"] .nav-item.tv-focused {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+/* Lien d'évitement (clavier) */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: var(--z-toast);
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  transform: translateY(-160%);
+  transition: transform var(--dur-fast);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.noscript {
+  padding: 24px;
+  text-align: center;
+}
+
+/* Aucun bloc ne doit élargir la page (sinon les téléphones dézooment et la
+   barre du bas sort de l'écran) : les éléments de grille peuvent rétrécir */
+.panel-grid > *,
+.content-stack > *,
+.form-row > *,
+.surface-card,
+.main-column {
+  min-width: 0;
+}
+
+.shelf-controls {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .page-header .shelf-controls {
+    width: 100%;
+  }
+
+  .tab-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tab-btn {
+    flex: 0 0 auto;
+  }
+}

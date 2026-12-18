@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Keibstream — Vidéothèque Universelle, NAS & Diffusion TV</title>
-  <meta name="description" content="Application web PWA multiplateforme pour organiser, lire et diffuser votre vidéothèque personnelle (NAS Synology/QNAP/TrueNAS, WebDAV, Jellyfin, Plex, IPTV, Google Drive) vers tous les téléviseurs (DLNA, AirPlay, Chromecast, Mode TV)." />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src * data: blob:; media-src * data: blob:; connect-src *; frame-src https://drive.google.com https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <title>Keibstream · Vidéothèque, NAS et diffusion TV</title>
+  <meta name="description" content="Application web (PWA) pour organiser, lire et diffuser votre vidéothèque personnelle : NAS Synology, QNAP, TrueNAS, WebDAV, Jellyfin, Plex, IPTV, Google Drive, vers vos téléviseurs (DLNA, AirPlay, Chromecast, mode TV)." />
   <meta name="theme-color" content="#0d0f14" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -15,22 +16,21 @@
   <link rel="icon" type="image/png" sizes="64x64" href="assets/icons/favicon-64.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png" />
 
-  <!-- Modern Cinema Typography -->
+  <!-- Polices (repli sur les polices du système hors ligne) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
 
-  <!-- Modular Design System CSS -->
-  <link rel="stylesheet" href="css/tokens.css?v=3.2" />
-  <link rel="stylesheet" href="css/base.css?v=3.2" />
-  <link rel="stylesheet" href="css/layout.css?v=3.2" />
-  <link rel="stylesheet" href="css/components.css?v=3.2" />
-  <link rel="stylesheet" href="css/player.css?v=3.2" />
-
-  <!-- Optional HLS.js for adaptive .m3u8 & NAS FFmpeg HLS streaming (graceful fallback if offline) -->
-  <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <link rel="stylesheet" href="css/tokens.css?v=4.0" />
+  <link rel="stylesheet" href="css/base.css?v=4.0" />
+  <link rel="stylesheet" href="css/layout.css?v=4.0" />
+  <link rel="stylesheet" href="css/components.css?v=4.0" />
+  <link rel="stylesheet" href="css/player.css?v=4.0" />
+  <!-- hls.js (copie locale) est chargé uniquement à la lecture d'un flux .m3u8 -->
 </head>
 <body>
+  <a class="skip-link" href="#view-container">Aller au contenu</a>
+  <noscript><p class="noscript">Keibstream a besoin de JavaScript pour fonctionner.</p></noscript>
   <div class="app-shell" id="app-shell">
     <!-- Desktop / Tablet / Smart TV Left Navigation Rail -->
     <aside class="sidebar" aria-label="Navigation principale">
@@ -69,7 +69,7 @@
         <div class="nav-section-label">Réseau & TV</div>
         <button class="nav-item" type="button" data-nav="sources" id="nav-sources">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/></svg>
-          <span class="nav-label">NAS & Sources</span>
+          <span class="nav-label">NAS & sources</span>
           <span class="nav-badge" id="badge-src-count">0</span>
         </button>
         <button class="nav-item" type="button" data-nav="cast" id="nav-cast">
@@ -82,8 +82,8 @@
         <button class="server-card" type="button" id="sidebar-server-btn" title="État du serveur NAS compagnon">
           <span class="status-dot" id="sidebar-srv-dot"></span>
           <span class="server-card-text truncate">
-            <span class="server-card-title" style="display:block">Serveur NAS</span>
-            <span class="server-card-meta truncate" id="sidebar-srv-meta" style="display:block">Mode PWA local</span>
+            <span class="server-card-title" style="display:block">Serveur</span>
+            <span class="server-card-meta truncate" id="sidebar-srv-meta" style="display:block">Non connecté</span>
           </span>
         </button>
         <button class="nav-item" type="button" id="sidebar-settings-btn">
@@ -104,7 +104,7 @@
 
           <div class="search-box" role="search">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
-            <input id="global-search" type="search" placeholder="Rechercher un film, une saga, un genre, un NAS..." autocomplete="off" aria-label="Rechercher dans la vidéothèque" />
+            <input id="global-search" type="search" placeholder="Rechercher un film, une série, un genre…" autocomplete="off" aria-label="Rechercher dans la vidéothèque" />
             <button class="search-clear hidden" id="search-clear-btn" type="button" aria-label="Effacer la recherche">×</button>
             <kbd class="search-kbd">/</kbd>
           </div>
@@ -116,24 +116,24 @@
             <span class="hide-sm">Installer</span>
           </button>
 
-          <button class="icon-pill-btn hide-sm" id="topbar-tv-btn" type="button" title="Activer l’interface 10-foot Smart TV (touche T)">
+          <button class="icon-pill-btn hide-sm" id="topbar-tv-btn" type="button" title="Mode TV : grands éléments et navigation aux flèches (touche T)" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="13" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
             <span>Mode TV</span>
           </button>
 
-          <button class="icon-pill-btn" id="topbar-cast-btn" type="button" title="Diffuser vers une TV (DLNA, AirPlay, Chromecast, QR)">
+          <button class="icon-pill-btn" id="topbar-cast-btn" type="button" title="Diffuser sur une TV (DLNA, AirPlay, Chromecast, code)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16.5A4.5 4.5 0 0 1 6.5 21M2 12a9 9 0 0 1 9 9M2 7.5V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><circle cx="3" cy="20" r="1" fill="currentColor"/></svg>
-            <span id="topbar-cast-label" class="hide-sm">Diffuser TV</span>
+            <span id="topbar-cast-label" class="hide-sm">Diffuser</span>
           </button>
 
-          <button class="icon-pill-btn accent" id="topbar-add-btn" type="button" title="Ajouter un média">
+          <button class="icon-pill-btn accent" id="topbar-add-btn" type="button" title="Ajouter une vidéo">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
             <span class="hide-sm">Ajouter</span>
           </button>
 
-          <button class="profile-chip" id="topbar-profile-btn" type="button" title="Profil & Réglages">
-            <span class="profile-avatar" id="topbar-avatar">P</span>
-            <span class="hide-sm" id="topbar-profile-name">Paulow</span>
+          <button class="profile-chip" id="topbar-profile-btn" type="button" title="Profils et réglages">
+            <span class="profile-avatar" id="topbar-avatar"></span>
+            <span class="hide-sm" id="topbar-profile-name"></span>
           </button>
         </div>
       </header>
@@ -150,7 +150,7 @@
     </button>
     <button class="mobile-nav-btn" type="button" data-nav="library">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 12h18"/></svg>
-      <span>Catalogue</span>
+      <span>Vidéos</span>
     </button>
     <button class="mobile-nav-btn" type="button" data-nav="sources">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>
@@ -167,8 +167,8 @@
   </nav>
 
   <!-- Modal Container -->
-  <div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true">
-    <div class="modal-panel" id="modal-panel"></div>
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal-panel" id="modal-panel" role="dialog" aria-modal="true" aria-label="Fenêtre"></div>
   </div>
 
   <!-- Slide-Over Cast & Remote Drawer -->
@@ -181,13 +181,15 @@
   <!-- Pro Universal Cinema Video Player -->
   <section class="player-overlay" id="player-overlay" aria-label="Lecteur vidéo cinéma">
     <div class="player-stage" id="player-stage">
-      <video class="player-video" id="player-video" playsinline crossorigin="anonymous" x-webkit-airplay="allow"></video>
-      <iframe class="player-iframe hidden" id="player-iframe" allowfullscreen allow="autoplay; fullscreen; picture-in-picture"></iframe>
+      <video class="player-video" id="player-video" playsinline preload="auto" x-webkit-airplay="allow"></video>
+      <iframe class="player-iframe hidden" id="player-iframe" title="Lecteur intégré" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <div class="player-cast-stage" id="player-cast-stage"></div>
 
       <div class="player-center-feedback" id="player-center-feedback"></div>
       <div class="seek-toast left" id="seek-toast-left">-10s</div>
       <div class="seek-toast right" id="seek-toast-right">+10s</div>
+      <div class="player-chip" id="player-chip" role="status"></div>
+      <button class="player-next-card" id="player-next-card" type="button"></button>
 
       <div class="player-hud">
         <div class="player-top">
@@ -206,15 +208,15 @@
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><polygon fill="currentColor" points="12,15 17,21 7,21"/></svg>
               AirPlay
             </button>
-            <button class="player-pill-btn" id="player-cast-btn" type="button" title="Diffuser vers une TV (Chromecast, DLNA, Mode TV, VLC)">
+            <button class="player-pill-btn" id="player-cast-btn" type="button" title="Diffuser sur une TV (Chromecast, DLNA, mode TV, VLC)">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 16.5A4.5 4.5 0 0 1 6.5 21M2 12a9 9 0 0 1 9 9M2 7.5V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg>
-              Diffuser TV
+              Diffuser
             </button>
           </div>
         </div>
 
         <div class="player-bottom" id="player-bottom">
-          <div class="timeline-wrap" id="player-timeline" role="slider" aria-label="Progression vidéo">
+          <div class="timeline-wrap" id="player-timeline" role="slider" aria-label="Position dans la vidéo" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
             <div class="timeline-tooltip" id="player-tooltip">00:00</div>
             <div class="timeline-track">
               <div class="timeline-buffer" id="player-buffer"></div>
@@ -234,6 +236,9 @@
               <button class="player-btn" id="player-fwd-btn" type="button" title="+10s (→)" aria-label="Avancer de 10 secondes">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 5l9 7-9 7V5zM2 5l9 7-9 7V5z"/></svg>
               </button>
+              <button class="player-btn hidden" id="player-next-btn" type="button" title="Épisode suivant (N)" aria-label="Épisode suivant">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon fill="currentColor" points="5,4 15,12 5,20"/><path d="M19 5v14"/></svg>
+              </button>
               <button class="player-btn" id="player-mute-btn" type="button" title="Muet (M)" aria-label="Couper le son">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
               </button>
@@ -242,7 +247,7 @@
             </div>
 
             <div class="player-ctrl-group">
-              <button class="player-btn" id="player-settings-btn" type="button" title="Sous-titres, vitesse, qualité, veille (C)" aria-label="Options du lecteur">
+              <button class="player-btn" id="player-settings-btn" type="button" title="Audio, sous-titres, qualité, vitesse, veille (C)" aria-label="Options du lecteur">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M7 13h4M13 13h4M7 16h6M15 16h2"/></svg>
               </button>
               <button class="player-btn" id="player-pip-btn" type="button" title="Image dans l’image (P)" aria-label="Image dans l'image">
@@ -255,17 +260,17 @@
           </div>
         </div>
 
-        <div class="player-popover" id="player-popover"></div>
+        <div class="player-popover" id="player-popover" role="menu" aria-label="Options du lecteur"></div>
       </div>
     </div>
   </section>
 
   <!-- Hidden File Inputs -->
-  <input type="file" id="hidden-files-input" accept="video/*,.mkv,.avi,.mov,.ts,.m4v" multiple hidden />
+  <input type="file" id="hidden-files-input" accept="video/*,.mkv,.avi,.mov,.ts,.m4v,.srt,.vtt" multiple hidden />
   <input type="file" id="hidden-dir-input" webkitdirectory directory multiple hidden />
   <input type="file" id="hidden-m3u-input" accept=".m3u,.m3u8,text/plain" hidden />
   <input type="file" id="hidden-backup-input" accept=".json,application/json" hidden />
-  <input type="file" id="player-sub-input" accept=".srt,.vtt,text/vtt" hidden />
+  <input type="file" id="player-sub-input" accept=".srt,.vtt,text/vtt,application/x-subrip" hidden />
 
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>

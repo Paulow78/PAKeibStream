@@ -2,7 +2,7 @@
    Keibstream Cinema OS — Core Configuration, Default Catalog & Presets
    ========================================================================== */
 
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '4.0.0';
 
 export const CATEGORIES = [
   'Action',
@@ -15,6 +15,8 @@ export const CATEGORIES = [
   'Thriller',
   'Comédie',
   'Documentaire',
+  'Séries',
+  'Films',
   'IPTV / Direct',
   'Autre'
 ];
@@ -26,58 +28,49 @@ export const DEFAULT_PROFILES = [
 ];
 
 export const DEFAULT_SETTINGS = {
-  theme: 'dark',          // dark | oled | light
-  tvMode: false,          // 10-foot Leanback interface
-  serverUrl: '',          // Auto-detect same origin or e.g. http://192.168.1.50:8096
-  tmdbApiKey: '',         // Optional TMDB API v3 key for automatic metadata enrichment
-  defaultQuality: 'auto', // auto | original | 1080p | 720p | 480p
+  theme: 'dark',            // dark | oled | light
+  tvMode: false,            // interface « 10-foot » pour téléviseur
+  serverUrl: '',            // vide = même adresse que l'application, sinon ex. http://192.168.1.50:8096
+  serverToken: '',          // jeton de session si l'application est ouverte depuis un autre site
+  tmdbApiKey: '',           // clé TMDB v3 facultative pour enrichir les fiches
   autoPlayNext: true,
-  subtitleSize: 'medium', // small | medium | large
-  hardwareAccel: 'auto',  // auto | cpu | vaapi | nvenc | qsv | videotoolbox
-  activeProfileId: 'paulow'
+  subtitleSize: 'medium',   // small | medium | large
+  subtitleLang: 'fr',       // langue de sous-titres préférée ('' = aucun par défaut)
+  audioLang: 'fre',         // langue audio préférée pour les fichiers multipistes
+  activeProfileId: 'paulow',
+  syncEnabled: true         // synchronise profils et reprises avec le serveur
 };
 
 /**
- * Curated initial catalog:
- * - Includes 2 Creative Commons (Blender Foundation) direct HD streams so native HTML5
- *   playback, subtitles, speed, PiP, AirPlay, Chromecast, DLNA & TV remote work out of the box.
+ * Catalogue initial :
+ * - une vidéo de démonstration libre de droits livrée avec l'application
+ *   (fonctionne hors ligne : lecteur, sous-titres, reprise, diffusion TV).
  */
+// Anciennes démos dont les liens ne fonctionnent plus (remplacées par « ks-demo »)
+export const RETIRED_DEMO_IDS = ['ks-sintel-demo', 'ks-tears-demo'];
 export const DEFAULT_CATALOG = [
   {
-    id: 'ks-sintel-demo',
-    title: 'Sintel (Démo Direct Play HD)',
-    year: 2010,
-    duration: 888,
-    category: 'Animation',
-    tags: ['Direct MP4', 'Cast Ready', 'Open Movie'],
-    quality: '1080p',
-    rating: 7.9,
+    id: 'ks-demo',
+    title: 'Keibstream — vidéo de démonstration',
+    year: 2026,
+    duration: 40,
+    category: 'Documentaire',
+    tags: ['Démo', 'Libre de droits', 'Sous-titres'],
+    quality: '720p',
+    rating: null,
     sourceType: 'direct',
-    url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4',
-    poster: 'assets/posters/sintel.jpg',
-    backdrop: 'assets/posters/sintel.jpg',
-    synopsis: 'Court-métrage libre de la Blender Foundation (CC-BY). Flux MP4 direct idéal pour tester immédiatement le lecteur cinéma, AirPlay, Chromecast, DLNA et le mode TV.',
+    url: 'assets/demo/keibstream-demo.mp4',
+    streamUrl: 'assets/demo/keibstream-demo.mp4',
+    subtitles: [
+      { label: 'Français', lang: 'fr', url: 'assets/demo/keibstream-demo.fr.vtt' },
+      { label: 'English', lang: 'en', url: 'assets/demo/keibstream-demo.en.vtt' }
+    ],
+    poster: 'assets/demo/keibstream-demo-poster.jpg',
+    backdrop: 'assets/demo/keibstream-demo.jpg',
+    synopsis: 'Courte vidéo libre de droits incluse dans Keibstream : elle fonctionne hors ligne et permet de tester le lecteur, les sous-titres, la reprise de lecture et la diffusion vers une TV.',
     featured: true,
     favorite: true,
-    addedAt: 1733961600000
-  },
-  {
-    id: 'ks-tears-demo',
-    title: 'Tears of Steel (Démo HLS / MP4)',
-    year: 2012,
-    duration: 734,
-    category: 'Science-Fiction',
-    tags: ['Direct MP4', 'Cast Ready', 'Open Movie'],
-    quality: '1080p',
-    rating: 7.4,
-    sourceType: 'direct',
-    url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-    poster: 'assets/posters/tears-of-steel.jpg',
-    backdrop: 'assets/posters/tears-of-steel.jpg',
-    synopsis: 'Film de science-fiction open-source de la Blender Foundation. Lecture instantanée avec prise en charge complète des sous-titres, du contrôle à distance et de la diffusion TV.',
-    featured: false,
-    favorite: false,
-    addedAt: 1733875200000
+    addedAt: 1765843200000
   }
 ];
 
@@ -136,5 +129,8 @@ export const SHORTCUTS = [
   { key: 'P', desc: 'Image dans l’image (PiP)' },
   { key: 'C', desc: 'Ouvrir les options Sous-titres / Qualité' },
   { key: 'T', desc: 'Basculer le Mode TV (10-foot Leanback)' },
+  { key: 'N', desc: 'Épisode suivant' },
+  { key: 'G / H', desc: 'Décaler les sous-titres de -0,1 s / +0,1 s' },
+  { key: 'Retour (navigateur ou télécommande)', desc: 'Revenir à l’écran précédent' },
   { key: 'Échap', desc: 'Fermer le lecteur, modal ou panneau' }
 ];

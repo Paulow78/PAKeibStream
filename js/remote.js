@@ -4,6 +4,7 @@
    ========================================================================== */
 
 import { companion } from './sources.js';
+import { store } from './storage.js';
 
 /* ---------- Minimal Standards-Compliant QR Code Encoder (Byte Mode, ECC L) ---------- */
 // Reed-Solomon GF(256) with primitive polynomial 0x11d
@@ -74,8 +75,9 @@ function encodeQrMatrix(text) {
     const cap = QR_VERSIONS[v].dataBytes - 2; // mode(4) + len(8) + terminator(4) = 16 bits
     if (bytes.length <= cap) { spec = QR_VERSIONS[v]; break; }
   }
-  if (!spec) spec = QR_VERSIONS[6];
-  const payload = bytes.slice(0, spec.dataBytes - 2);
+  // Trop long pour cet encodeur (version 6 maximum) : mieux vaut pas de QR qu'un QR faux
+  if (!spec) return null;
+  const payload = bytes;
 
   // Build bit stream: Mode=0100 (byte), Length (8 bits), Data, Terminator
   const bits = [];
@@ -216,8 +218,11 @@ function encodeQrMatrix(text) {
 
 export function renderQrSvg(text, size = 180) {
   const mat = encodeQrMatrix(text);
+  if (!mat) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="QR code indisponible"><rect width="100" height="100" rx="6" fill="#ffffff"/><text x="50" y="46" text-anchor="middle" font-size="8" font-family="sans-serif" fill="#0b0d12">Adresse trop longue</text><text x="50" y="58" text-anchor="middle" font-size="8" font-family="sans-serif" fill="#0b0d12">pour un QR code :</text><text x="50" y="70" text-anchor="middle" font-size="8" font-family="sans-serif" fill="#0b0d12">utilisez le code</text></svg>`;
+  }
   const n = mat.length;
-  const quiet = 2;
+  const quiet = 4; // marge blanche recommandée par la norme QR (4 modules)
   const total = n + quiet * 2;
   let rects = '';
   for (let r = 0; r < n; r++) {
@@ -240,7 +245,7 @@ export class RemoteSyncHub {
     this.role = null;          // 'receiver' | 'controller' | null
     this.code = '';
     this.eventSource = null;
-    this.bc = 'BroadcastChannel' in window ? new BroadcastChannel('keibstream_remote_v3') : null;
+    this.bc = 'BroadcastChannel' in window ? new BroadcastChannel('keibstream_remote_v4') : null;
     this.remoteState = {
       connected: false,
       title: '',
@@ -284,6 +289,13 @@ export class RemoteSyncHub {
   }
 
   dispatchCommand(cmd) {
+    // Une même commande peut arriver deux fois (serveur + canal local du navigateur) : on l'ignore
+    if (cmd && cmd.cid) {
+      if (!this.seenCommands) this.seenCommands = [];
+      if (this.seenCommands.includes(cmd.cid)) return;
+      this.seenCommands.push(cmd.cid);
+      if (this.seenCommands.length > 50) this.seenCommands.shift();
+    }
     for (const fn of this.commandHandlers) {
       try { fn(cmd); } catch (e) { console.error('[Remote command]', e); }
     }
@@ -291,91 +303,85 @@ export class RemoteSyncHub {
 
   generateLocalCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let out = '';
-    for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
-    return out;
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => chars[b % chars.length]).join('');
   }
 
-  /**
-   * Start acting as a Smart TV Receiver waiting for commands from phones.
-   */
+  /** Cet écran devient un récepteur TV piloté depuis un téléphone. */
   async startReceiver() {
     this.disconnect();
     this.role = 'receiver';
-
+    this.code = '';
     if (companion.connected) {
       try {
-        const res = await fetch(companion.apiUrl('/api/remote/session'), { method: 'POST' });
-        const data = await res.json();
-        this.code = data.code || this.generateLocalCode();
-        this.openSse(this.code, 'receiver');
-      } catch {
-        this.code = this.generateLocalCode();
-      }
-    } else {
-      this.code = this.generateLocalCode();
+        const data = await companion.request('/api/remote/session', { method: 'POST', timeout: 8000 });
+        this.code = data.code || '';
+        if (this.code) this.openSse(this.code, 'receiver');
+      } catch { /* repli local ci-dessous */ }
     }
-
+    if (!this.code) this.code = this.generateLocalCode();
     this.remoteState.connected = true;
     this.notifyState();
-    return {
-      code: this.code,
-      pairUrl: this.buildPairingUrl(this.code)
-    };
+    return { code: this.code, pairUrl: this.buildPairingUrl(this.code), viaServer: Boolean(this.eventSource) };
   }
 
-  /**
-   * Pair smartphone/desktop as a Remote Controller for a TV displaying `rawCode`.
-   */
+  /** Ce téléphone (ou ordinateur) devient la télécommande de la TV qui affiche ce code. */
   async pairController(rawCode) {
     const clean = String(rawCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-    if (clean.length < 4) throw new Error('Code TV invalide (6 caractères attendus)');
+    if (clean.length !== 6) throw new Error('Code TV invalide : 6 caractères attendus');
+    if (companion.connected) {
+      const data = await companion.request(`/api/remote/exists/${encodeURIComponent(clean)}`, { timeout: 8000 });
+      if (!data.exists) throw new Error('Aucune TV n’affiche ce code. Vérifiez-le ou relancez le mode récepteur sur la TV.');
+    }
     this.disconnect();
     this.role = 'controller';
     this.code = clean;
-
-    if (companion.connected) {
-      this.openSse(clean, 'controller');
-    }
-
+    if (companion.connected) this.openSse(clean, 'controller');
     this.remoteState.connected = true;
     this.notifyState();
-
-    // Ping TV so it responds with current state
     await this.sendCommand({ type: 'ping' });
     return clean;
   }
 
   openSse(code, role) {
     if (!companion.connected || !('EventSource' in window)) return;
-    const url = companion.apiUrl(`/api/remote/events/${encodeURIComponent(code)}?role=${role}`);
-    this.eventSource = new EventSource(url);
+    const params = new URLSearchParams({ role });
+    if (store.settings.serverToken) params.set('token', store.settings.serverToken);
+    const url = companion.apiUrl(`/api/remote/events/${encodeURIComponent(code)}?${params}`);
+    this.eventSource = new EventSource(url, { withCredentials: true });
     this.eventSource.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (role === 'receiver' && msg.kind === 'command') {
-          this.dispatchCommand(msg.payload);
-        } else if (role === 'controller' && msg.kind === 'state') {
-          this.remoteState = { ...this.remoteState, ...msg.payload, connected: true };
-          this.notifyState();
-        }
-      } catch { /* ignore heartbeat */ }
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (role === 'receiver' && msg.kind === 'command') {
+        this.dispatchCommand(msg.payload);
+      } else if (role === 'controller' && msg.kind === 'state') {
+        this.remoteState = { ...this.remoteState, ...msg.payload, connected: true };
+        this.notifyState();
+      } else if (msg.kind === 'presence') {
+        this.remoteState = { ...this.remoteState, receivers: msg.receivers || 0, controllers: msg.controllers || 0 };
+        this.notifyState();
+      }
+    };
+    this.eventSource.onerror = () => {
+      // EventSource se reconnecte seul ; si la session a expiré, on prévient l'interface
+      if (this.eventSource && this.eventSource.readyState === EventSource.CLOSED) {
+        this.remoteState = { ...this.remoteState, connected: false };
+        this.notifyState();
+      }
     };
   }
 
-  async sendCommand(payload) {
+  async sendCommand(command) {
     if (!this.code) return false;
-    if (this.bc) {
-      this.bc.postMessage({ code: this.code, kind: 'command', payload });
-    }
+    const payload = { ...command, cid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
+    if (this.bc) this.bc.postMessage({ code: this.code, kind: 'command', payload });
     if (companion.connected) {
       try {
-        await fetch(companion.apiUrl(`/api/remote/command/${encodeURIComponent(this.code)}`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      } catch { /* fallback already posted via BroadcastChannel */ }
+        await companion.request(`/api/remote/command/${encodeURIComponent(this.code)}`, { method: 'POST', body: payload, timeout: 8000 });
+      } catch (err) {
+        if (/inconnu|introuvable|expir/i.test(err.message)) throw new Error('La TV n’est plus connectée (code expiré).');
+      }
     }
     return true;
   }
@@ -383,30 +389,33 @@ export class RemoteSyncHub {
   async broadcastState(statePatch) {
     this.remoteState = { ...this.remoteState, ...statePatch };
     if (this.role !== 'receiver' || !this.code) return;
-
-    if (this.bc) {
-      this.bc.postMessage({ code: this.code, kind: 'state', payload: this.remoteState });
-    }
-    if (companion.connected) {
+    if (this.bc) this.bc.postMessage({ code: this.code, kind: 'state', payload: this.remoteState });
+    if (companion.connected && this.eventSource) {
+      const { title, paused, currentTime, duration, volume } = this.remoteState;
       try {
-        await fetch(companion.apiUrl(`/api/remote/state/${encodeURIComponent(this.code)}`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(this.remoteState)
-        });
-      } catch { /* ignore */ }
+        await companion.request(`/api/remote/state/${encodeURIComponent(this.code)}`, { method: 'POST', body: { title, paused, currentTime, duration, volume }, timeout: 8000 });
+      } catch { /* ignoré */ }
     }
   }
 
+  /**
+   * Adresse ouverte par le téléphone en scannant le QR code.
+   * Si l'application est servie par le serveur sur « localhost », on donne l'adresse réseau local ;
+   * si elle vient d'ailleurs (GitHub Pages), on transmet l'adresse du serveur à utiliser.
+   */
   buildPairingUrl(code) {
-    let origin = window.location.origin;
-    if (companion.connected && companion.info && companion.info.lanUrls && companion.info.lanUrls.length) {
-      origin = companion.info.lanUrls[0];
+    const params = new URLSearchParams({ pair: code });
+    // « index.html » est inutile dans l'adresse : un QR code plus court se lit mieux
+    const path = location.pathname.replace(/index\.html$/, '');
+    let base = location.origin + path;
+    if (companion.connected && companion.baseUrl === location.origin) {
+      if (/^(localhost|127\.|\[::1\])/.test(location.hostname) && companion.info && companion.info.lanUrls && companion.info.lanUrls.length) {
+        base = companion.info.lanUrls[0] + path;
+      }
+    } else if (companion.connected && companion.baseUrl) {
+      params.set('server', companion.baseUrl);
     }
-    const base = window.location.pathname && window.location.pathname !== '/'
-      ? origin + window.location.pathname
-      : origin + '/';
-    return `${base}?pair=${encodeURIComponent(code)}`;
+    return `${base}?${params}`;
   }
 
   disconnect() {

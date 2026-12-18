@@ -58,7 +58,7 @@ class Security {
       'Access-Control-Allow-Credentials': 'true',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Range, Authorization, X-Keibstream-Token',
-      'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
+      'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, X-Keibstream-Start',
       Vary: 'Origin'
     };
   }

@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.js",
     "test": "node --test --test-reporter=spec \"tests/*.test.js\"",
-    "check": "node --check server/*.js && node scripts/check-frontend.mjs",
+    "check": "node scripts/check-frontend.mjs && node --check server/index.js",
     "docker:up": "docker compose up -d --build",
     "docker:down": "docker compose down"
   },

@@ -464,3 +464,210 @@
     text-align: center;
   }
 }
+
+/* ==========================================================================
+   v4 — Erreurs, épisode suivant, bandeau d'info, sous-titres
+   ========================================================================== */
+
+.player-center-feedback.interactive {
+  width: min(460px, calc(100vw - 32px));
+  height: auto;
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  pointer-events: auto;
+  background: rgba(10, 12, 16, 0.9);
+}
+
+.player-error-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.player-error-panel p {
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.player-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.player-flash {
+  display: grid;
+  place-items: center;
+  animation: flashPop 0.45s var(--ease-out);
+}
+
+@keyframes flashPop {
+  from { transform: scale(0.7); opacity: 0.4; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
+/* Carte « Épisode suivant » */
+.player-next-card {
+  position: absolute;
+  right: 24px;
+  bottom: 120px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: min(340px, calc(100vw - 48px));
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  background: rgba(14, 16, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: var(--shadow-lg);
+  color: #fff;
+  text-align: left;
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s var(--ease-out);
+}
+
+.player-next-card.visible {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.player-next-card:hover,
+.player-next-card:focus-visible {
+  border-color: var(--accent);
+}
+
+.player-next-card strong {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.next-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.next-hint {
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+/* Bandeau d'info (reprise, piste audio) */
+.player-chip {
+  position: absolute;
+  left: 50%;
+  top: 84px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 16px;
+  border-radius: var(--radius-pill);
+  background: rgba(14, 16, 22, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 0.86rem;
+  font-weight: 600;
+  opacity: 0;
+  transform: translate(-50%, -8px);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s var(--ease-out);
+}
+
+.player-chip.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+.player-chip button {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* Décalage des sous-titres dans le menu */
+.popover-delay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.player-popover {
+  max-height: calc(100dvh - 140px);
+  overflow-y: auto;
+}
+
+.popover-opt:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.timeline-wrap.disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* Taille des sous-titres (réglages) */
+html[data-sub-size="small"] .player-video::cue { font-size: 0.85em; }
+html[data-sub-size="medium"] .player-video::cue { font-size: 1.05em; }
+html[data-sub-size="large"] .player-video::cue { font-size: 1.35em; }
+html[data-sub-size="xlarge"] .player-video::cue { font-size: 1.75em; }
+
+@media (max-width: 768px) {
+  .player-next-card {
+    right: 14px;
+    left: 14px;
+    bottom: 110px;
+    max-width: none;
+  }
+
+  .player-chip {
+    top: 70px;
+    font-size: 0.8rem;
+  }
+}
+
+[data-mode="tv"] .player-next-card {
+  bottom: 150px;
+  padding: 18px 24px;
+}
+
+/* Sous-titres remontés au-dessus des commandes quand elles sont affichées
+   (Chrome, Edge, Safari, navigateurs des TV Samsung/LG) */
+.player-video::-webkit-media-text-track-container {
+  transition: transform 0.25s var(--ease-out);
+}
+
+.player-overlay:not(.hud-hidden) .player-video::-webkit-media-text-track-container {
+  transform: translateY(-96px);
+}
+
+@media (max-width: 768px) {
+  .player-overlay:not(.hud-hidden) .player-video::-webkit-media-text-track-container {
+    transform: translateY(-84px);
+  }
+}

@@ -168,6 +168,16 @@ describe('Serveur compagnon Keibstream', () => {
     assert.match(ok.headers.get('content-type'), /javascript/);
   });
 
+  it('sert la vidéo de démo par plages (pour pouvoir avancer dans la lecture)', async () => {
+    const res = await fetch(`${baseUrl}/assets/demo/keibstream-demo.mp4`, { headers: { Range: 'bytes=0-99' } });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get('accept-ranges'), 'bytes');
+    assert.match(res.headers.get('content-range'), /^bytes 0-99\/\d+$/);
+    assert.equal((await res.arrayBuffer()).byteLength, 100);
+    const vendor = await fetch(`${baseUrl}/assets/vendor/hls.min.js`, { method: 'HEAD' });
+    assert.equal(vendor.status, 200);
+  });
+
   it('refuse les requêtes venant d’un autre site (CORS / CSRF)', async () => {
     const res = await fetch(`${baseUrl}/api/sources`, {
       method: 'POST',

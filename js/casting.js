@@ -11,6 +11,7 @@
 
 import { companion, resolveStreamUrl, isNativeVideoItem, buildLibraryM3U } from './sources.js';
 import { remoteHub } from './remote.js';
+import { store } from './storage.js';
 
 export class CastingEngine {
   constructor() {
@@ -54,73 +55,69 @@ export class CastingEngine {
     };
   }
 
-  /* --- 1. DLNA / UPnP Discovery & Control via Companion Server --- */
+  /* --- 1. TV DLNA / UPnP (via le serveur compagnon : découverte SSDP + AVTransport) --- */
+  async loadDlnaDevices() {
+    if (!companion.connected) return this.dlnaDevices;
+    try {
+      this.dlnaDevices = await companion.dlnaDevices();
+      this.emit();
+    } catch { /* serveur momentanément indisponible */ }
+    return this.dlnaDevices;
+  }
+
   async discoverDlnaDevices() {
     if (!companion.connected) {
       this.dlnaDevices = [];
       this.emit();
       return [];
     }
-    const res = await fetch(companion.apiUrl('/api/dlna/discover'), { method: 'POST' });
-    if (!res.ok) throw new Error('Échec de la découverte DLNA/UPnP');
-    const data = await res.json();
-    this.dlnaDevices = data.devices || [];
+    this.dlnaDevices = await companion.dlnaDiscover();
     this.emit();
     return this.dlnaDevices;
   }
 
-  async castToDlna(deviceId, item) {
+  /** Ajoute une TV à la main (adresse IP), quand la découverte automatique ne la voit pas. */
+  async addDlnaDevice(location) {
+    if (!companion.connected) throw new Error('Connectez le serveur Keibstream pour ajouter une TV DLNA.');
+    const data = await companion.dlnaAdd(String(location || '').trim());
+    this.dlnaDevices = data.devices || this.dlnaDevices;
+    this.emit();
+    return data.device;
+  }
+
+  async castToDlna(deviceId, item, { transcode = false } = {}) {
     if (!companion.connected) {
-      throw new Error('Connectez le serveur compagnon Keibstream (Docker / NAS) pour diffuser en DLNA vers votre TV.');
+      throw new Error('Connectez le serveur Keibstream (Docker / NAS) pour diffuser en DLNA vers votre TV.');
     }
     const device = this.dlnaDevices.find((d) => d.id === deviceId);
-    if (!device) throw new Error('Téléviseur DLNA introuvable');
+    if (!device) throw new Error('Téléviseur DLNA introuvable : relancez la recherche');
 
-    let mediaUrl = resolveStreamUrl(item);
-    if (!mediaUrl || mediaUrl.startsWith('blob:')) {
-      throw new Error('Les fichiers locaux navigateur ne peuvent pas être lus par DLNA. Utilisez un dossier NAS sur le serveur compagnon ou une URL réseau.');
+    const payload = { deviceId: device.id, title: item.title };
+    if (['nas', 'webdav'].includes(item.sourceType)) {
+      // Le serveur fabrique lui-même une adresse signée joignable par la TV (IP du réseau local)
+      payload.itemId = item.id;
+      payload.transcode = Boolean(transcode);
+    } else {
+      const url = resolveStreamUrl(item);
+      if (!/^https?:\/\//i.test(url)) {
+        throw new Error('Ce média n’a pas d’adresse réseau lisible par une TV (fichier local du navigateur, Google Drive ou YouTube).');
+      }
+      payload.url = new URL(url, location.href).href;
     }
-
-    // Replace localhost with real LAN IP so the Smart TV can reach the stream!
-    if (companion.info && companion.info.lanUrls && companion.info.lanUrls.length) {
-      const lanBase = companion.info.lanUrls[0];
-      mediaUrl = mediaUrl.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, lanBase);
-    }
-
-    const res = await fetch(companion.apiUrl('/api/dlna/cast'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        deviceId: device.id,
-        url: mediaUrl,
-        title: item.title,
-        poster: item.poster || ''
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Échec de l’envoi DLNA vers la TV');
-
-    this.activeTarget = { kind: 'dlna', id: device.id, name: device.name, device };
+    const data = await companion.dlnaCast(payload);
+    this.activeTarget = { kind: 'dlna', id: device.id, name: device.name, device, item: { id: item.id, title: item.title } };
     this.emit();
     return data;
   }
 
   async controlDlna(action, value = null) {
-    if (!this.activeTarget || this.activeTarget.kind !== 'dlna' || !companion.connected) return;
-    const res = await fetch(companion.apiUrl('/api/dlna/control'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        deviceId: this.activeTarget.id,
-        action,
-        value
-      })
-    });
+    if (!this.activeTarget || this.activeTarget.kind !== 'dlna' || !companion.connected) return false;
+    await companion.dlnaControl(this.activeTarget.id, action, value);
     if (action === 'stop') {
       this.activeTarget = null;
       this.emit();
     }
-    return res.ok;
+    return true;
   }
 
   /* --- 2. Apple AirPlay (Safari iOS / macOS / iPadOS) --- */
@@ -156,7 +153,8 @@ export class CastingEngine {
       await ctx.requestSession();
       const session = ctx.getCurrentSession();
       if (session && item) {
-        const url = resolveStreamUrl(item);
+        const url = new URL(resolveStreamUrl(item), location.href).href;
+        if (url.startsWith('blob:')) throw new Error('Un fichier local du navigateur ne peut pas être envoyé au Chromecast.');
         const mediaInfo = new window.chrome.cast.media.MediaInfo(url, url.includes('.m3u8') ? 'application/x-mpegurl' : 'video/mp4');
         mediaInfo.metadata = new window.chrome.cast.media.GenericMediaMetadata();
         mediaInfo.metadata.title = item.title;
@@ -175,27 +173,37 @@ export class CastingEngine {
   }
 
   /* --- 4. Keibstream TV Receiver (Paired via QR / 6-char code) --- */
-  async castToPairedTv(item) {
+  async castToPairedTv(item, startAt = null) {
     if (remoteHub.role !== 'controller' || !remoteHub.code) {
       throw new Error('Aucun écran TV appairé. Ouvrez Keibstream en Mode TV sur votre téléviseur et saisissez son code.');
     }
-    let streamUrl = resolveStreamUrl(item);
-    if (companion.connected && companion.info && companion.info.lanUrls && companion.info.lanUrls.length) {
-      streamUrl = streamUrl.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, companion.info.lanUrls[0]);
+    const streamUrl = resolveStreamUrl(item);
+    if (!streamUrl || streamUrl.startsWith('blob:')) {
+      throw new Error('Un fichier local de ce navigateur ne peut pas être lu par la TV. Utilisez une vidéo du NAS ou un lien réseau.');
     }
+    const abs = (u) => {
+      if (!u) return '';
+      try { return new URL(u, location.href).href; } catch { return ''; }
+    };
+    const progress = store.getProgress(item.id);
     await remoteHub.sendCommand({
       type: 'playMedia',
+      startAt: startAt !== null ? startAt : (progress.watched ? 0 : progress.currentTime || 0),
       item: {
         id: item.id,
         title: item.title,
         year: item.year,
         category: item.category,
+        series: item.series || '',
+        season: item.season ?? null,
+        episode: item.episode ?? null,
+        duration: item.duration || 0,
         sourceType: item.sourceType,
-        url: item.url,
-        streamUrl,
-        transcodeUrl: item.transcodeUrl || '',
-        poster: item.poster || '',
-        subtitles: item.subtitles || []
+        url: item.sourceType === 'drive' ? item.url : abs(streamUrl),
+        streamUrl: item.sourceType === 'drive' || item.sourceType === 'embed' ? streamUrl : abs(streamUrl),
+        transcodeUrl: abs(item.transcodeUrl),
+        poster: /^https?:/.test(item.poster || '') ? item.poster : '',
+        subtitles: (item.subtitles || []).filter((s) => s.url && !String(s.url).startsWith('blob:')).map((s) => ({ label: s.label, lang: s.lang, url: abs(s.url) }))
       }
     });
     this.activeTarget = { kind: 'tv-remote', id: remoteHub.code, name: `TV Keibstream (${remoteHub.code})` };
@@ -218,17 +226,18 @@ export class CastingEngine {
 
   /* --- 6. Universal External Players & Smart TV M3U Export --- */
   getExternalPlayerLinks(item) {
-    const rawUrl = resolveStreamUrl(item);
-    if (!rawUrl || rawUrl.startsWith('blob:')) return [];
+    let rawUrl = resolveStreamUrl(item);
+    if (!rawUrl || rawUrl.startsWith('blob:') || !isNativeVideoItem(item)) return [];
+    try { rawUrl = new URL(rawUrl, location.href).href; } catch { return []; }
+    if (!/^https?:\/\//i.test(rawUrl)) return [];
     const encoded = encodeURIComponent(rawUrl);
     const titleEnc = encodeURIComponent(item.title || 'Keibstream');
-
     return [
-      { id: 'vlc', name: 'VLC', hint: 'Desktop / Mobile / Apple TV', href: `vlc://${rawUrl}` },
-      { id: 'infuse', name: 'Infuse', hint: 'iOS / macOS / Apple TV', href: `infuse://x-callback-url/play?url=${encoded}` },
-      { id: 'iina', name: 'IINA', hint: 'macOS', href: `iina://weblink?url=${encoded}` },
-      { id: 'mx', name: 'MX Player', hint: 'Android / Android TV', href: `intent:${rawUrl}#Intent;package=com.mxtech.videoplayer.ad;S.title=${titleEnc};end` },
-      { id: 'direct', name: 'Flux brut', hint: 'Nouvel onglet / Kodi', href: rawUrl, external: true }
+      { id: 'vlc', name: 'VLC', hint: 'Ordinateur, mobile, Apple TV', href: `vlc://${rawUrl}` },
+      { id: 'infuse', name: 'Infuse', hint: 'iPhone, iPad, Mac, Apple TV', href: `infuse://x-callback-url/play?url=${encoded}` },
+      { id: 'iina', name: 'IINA', hint: 'Mac', href: `iina://weblink?url=${encoded}` },
+      { id: 'mx', name: 'MX Player', hint: 'Android, Android TV', href: `intent:${rawUrl}#Intent;package=com.mxtech.videoplayer.ad;S.title=${titleEnc};end` },
+      { id: 'direct', name: 'Lien direct', hint: 'Nouvel onglet, Kodi', href: rawUrl, external: true }
     ];
   }
 

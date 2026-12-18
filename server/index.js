@@ -510,6 +510,11 @@ function serveStaticFrontend(pathname, req, res) {
   }
 
   const ext = path.extname(full).toLowerCase();
+  // Vidéo et audio de l'appli (démo) : requêtes partielles pour pouvoir avancer dans la lecture
+  if (['.mp4', '.webm', '.m4v'].includes(ext)) {
+    streamFileWithRange(full, req, res, { cache: 'public, max-age=604800' });
+    return;
+  }
   const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
   const isCode = ['.html', '.js', '.css', '.webmanifest', '.json'].includes(ext);
   const headers = {

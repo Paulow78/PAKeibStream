@@ -11,7 +11,8 @@ const FOCUSABLE_SELECTOR = [
   'select:not([disabled])',
   '[tabindex]:not([tabindex="-1"])',
   '.media-card',
-  '.continue-card'
+  '.continue-card',
+  '.episode-row'
 ].join(',');
 
 export class TvNavigationController {
@@ -50,9 +51,10 @@ export class TvNavigationController {
 
   getVisibleFocusables() {
     // Scope to open modal/drawer if one is active
-    const openModal = document.querySelector('.modal-backdrop.open .modal-panel, .drawer-panel.open, .tv-receiver-modal.open');
+    const openModal = document.querySelector('.player-overlay.open, .modal-backdrop.open .modal-panel, .drawer-panel.open, .tv-receiver-modal.open');
     const root = openModal || document.body;
     return Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
+      if (this.enabled && el.closest('.poster-quick-actions, .media-grid:not(.list-view) .list-row-actions')) return false;
       const rect = el.getBoundingClientRect();
       if (rect.width < 4 || rect.height < 4) return false;
       const style = window.getComputedStyle(el);
@@ -122,52 +124,37 @@ export class TvNavigationController {
 
   handleKeydown(e) {
     const tag = (e.target && e.target.tagName) || '';
-    const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag);
+    const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && !(e.target.type === 'checkbox' || e.target.type === 'range');
 
-    // Smart TV hardware remote keys (Samsung Tizen, LG webOS, Android TV)
+    // Touches des télécommandes de TV (Samsung Tizen, LG webOS, Android TV, Fire TV)
     const kc = e.keyCode;
-    if (kc === 415 || e.key === 'MediaPlay') { this.player.els.video?.play(); return; }
-    if (kc === 19 || e.key === 'MediaPause') { this.player.els.video?.pause(); return; }
-    if (e.key === 'MediaPlayPause') { if (this.player.isOpen) this.player.togglePlay(); return; }
-    if (kc === 413 || e.key === 'MediaStop') { if (this.player.isOpen) this.player.close(); return; }
-    if (kc === 412 || e.key === 'MediaRewind') { if (this.player.isOpen) this.player.seekDelta(-15); return; }
-    if (kc === 417 || e.key === 'MediaFastForward') { if (this.player.isOpen) this.player.seekDelta(15); return; }
-    if (kc === 10009 || kc === 461 || e.key === 'Escape') {
+    const p = this.player;
+    if (kc === 415 || e.key === 'MediaPlay') { if (p.isOpen) p.els.video.play().catch(() => {}); return; }
+    if (kc === 19 || e.key === 'MediaPause') { if (p.isOpen) p.els.video.pause(); return; }
+    if (kc === 10252 || e.key === 'MediaPlayPause') { if (p.isOpen) p.togglePlay(); return; }
+    if (kc === 413 || e.key === 'MediaStop') { if (p.isOpen) p.close(); return; }
+    if (kc === 412 || e.key === 'MediaRewind') { if (p.isOpen) p.seekDelta(-30); return; }
+    if (kc === 417 || e.key === 'MediaFastForward') { if (p.isOpen) p.seekDelta(30); return; }
+    if (e.key === 'MediaTrackNext') { if (p.isOpen) p.playNext(); return; }
+
+    // Lecteur ouvert : il traite d'abord ses propres touches
+    if (p.isOpen && !typing) {
+      if (p.handleKey(e)) {
+        e.preventDefault();
+        return;
+      }
+    }
+
+    const isBack = kc === 10009 || kc === 461 || e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack';
+    if (isBack) {
+      if (typing && e.key !== 'Escape') return;
       e.preventDefault();
       this.onBack();
       return;
     }
+    if (p.isOpen || typing) return;
 
-    // Player-specific hotkeys
-    if (this.player.isOpen) {
-      if (typing) return;
-      if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); this.player.togglePlay(); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); this.player.seekDelta(10); }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); this.player.seekDelta(-10); }
-      else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        const v = this.player.els.video;
-        v.volume = Math.min(1, v.volume + 0.1);
-        this.player.els.volume.value = v.volume;
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        const v = this.player.els.video;
-        v.volume = Math.max(0, v.volume - 0.1);
-        this.player.els.volume.value = v.volume;
-      } else if (e.key.toLowerCase() === 'f') { e.preventDefault(); this.player.toggleFullscreen(); }
-      else if (e.key.toLowerCase() === 'm') { e.preventDefault(); this.player.toggleMute(); }
-      else if (e.key.toLowerCase() === 'p') { e.preventDefault(); this.player.togglePip(); }
-      else if (e.key.toLowerCase() === 'c') {
-        e.preventDefault();
-        this.player.els.popover.classList.toggle('open');
-        this.player.renderPopover();
-      }
-      return;
-    }
-
-    if (typing) return;
-
-    // Spatial D-Pad navigation when in TV mode (or using arrows on cards)
+    // Navigation spatiale aux flèches (mode TV)
     if (this.enabled && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
       e.preventDefault();
       const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -175,9 +162,12 @@ export class TvNavigationController {
       return;
     }
 
-    if (this.enabled && e.key === 'Enter' && this.lastFocused) {
-      e.preventDefault();
-      this.lastFocused.click();
+    if (this.enabled && e.key === 'Enter' && document.activeElement && document.activeElement !== document.body) {
+      const el = document.activeElement;
+      if (el.matches('.media-card, .continue-card, .episode-row, .series-card')) {
+        e.preventDefault();
+        el.click();
+      }
     }
   }
 
@@ -201,8 +191,16 @@ export class TvNavigationController {
         else if (b[14]?.pressed || axX < -0.6) this.moveDirection('left');
         else if (b[15]?.pressed || axX > 0.6) this.moveDirection('right');
         else if (b[0]?.pressed) {
-          if (this.player.isOpen) this.player.togglePlay();
+          const el = document.activeElement;
+          if (el && el !== document.body && el.matches('button, a, .media-card, .continue-card, .episode-row')) el.click();
+          else if (this.player.isOpen) this.player.togglePlay();
           else if (this.lastFocused) this.lastFocused.click();
+        } else if (b[9]?.pressed && this.player.isOpen) {
+          this.player.togglePlay();
+        } else if (b[4]?.pressed && this.player.isOpen) {
+          this.player.seekDelta(-30);
+        } else if (b[5]?.pressed && this.player.isOpen) {
+          this.player.seekDelta(30);
         } else if (b[1]?.pressed) {
           this.onBack();
         } else {

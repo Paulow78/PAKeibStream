@@ -1,135 +1,108 @@
 /* ==========================================================================
-   Keibstream Cinema OS — Universal NAS, Cloud, IPTV & Media Server Engine
-   Supports: Companion Server, Local/Mounted NAS, WebDAV, Jellyfin, Emby,
-             Plex, IPTV/M3U8, Google Drive, Direct MP4/HLS/MKV, TMDB
+   Keibstream — Sources vidéo
+   Serveur compagnon (NAS / Docker), WebDAV, Jellyfin / Emby, Plex,
+   IPTV M3U, Google Drive, liens directs, dossiers locaux, fiches TMDB.
    ========================================================================== */
 
 import { store } from './storage.js';
+import { parseFilename, detectLang, crossBasename } from './parse.js';
+import { safeUrl, safeImageUrl, hashString, debounce, subtitleFileToVttUrl } from './util.js';
+
+export { parseFilename as parseMediaFilename };
 
 export const VIDEO_EXTENSIONS = new Set([
-  'mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'ts', 'm2ts',
-  'ogv', 'ogg', 'wmv', 'flv', 'mpg', 'mpeg', '3gp', 'm3u8', 'mpd'
+  'mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'ts', 'm2ts', 'mts',
+  'ogv', 'wmv', 'flv', 'mpg', 'mpeg', '3gp', 'm3u8', 'mpd'
 ]);
+const SUBTITLE_EXTENSIONS = new Set(['srt', 'vtt']);
+
+function extOf(name = '') {
+  const m = String(name).toLowerCase().match(/\.([a-z0-9]{1,5})$/);
+  return m ? m[1] : '';
+}
 
 export function isVideoFilename(name = '') {
-  const ext = name.split('.').pop().toLowerCase();
-  return VIDEO_EXTENSIONS.has(ext);
+  return VIDEO_EXTENSIONS.has(extOf(name));
 }
 
-/**
- * Clean movie/episode filename parser:
- * e.g. "Dune.Part.Two.2024.2160p.UHD.HDR.x265.mkv" ->
- *   { title: "Dune Part Two", year: 2024, quality: "4K", tags: ["4K","HDR","HEVC"], season: null, episode: null }
- */
-export function parseMediaFilename(filename) {
-  const base = filename.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '');
-  const clean = base.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
-
-  let season = null;
-  let episode = null;
-  const epMatch = clean.match(/\bS(\d{1,2})\s*E(\d{1,3})\b/i) || clean.match(/\b(\d{1,2})x(\d{2})\b/i);
-  if (epMatch) {
-    season = parseInt(epMatch[1], 10);
-    episode = parseInt(epMatch[2], 10);
+/** Nom de série : titre analysé, ou le nom du dossier parent si le fichier ne dit rien. */
+function seriesNameFor(meta, relativePath = '') {
+  if (meta.season == null) return '';
+  if (meta.title && !/^(e|ep|episode)?\s*\d+$/i.test(meta.title)) return meta.title;
+  const parts = String(relativePath).split(/[\\/]/).filter(Boolean);
+  for (let i = parts.length - 2; i >= 0; i--) {
+    if (!/^(s|saison|season)\s*\d+$/i.test(parts[i])) return parts[i];
   }
+  return meta.title || 'Série';
+}
 
-  let year = null;
-  const yearMatch = clean.match(/\b(19\d{2}|20\d{2})\b/);
-  if (yearMatch) year = parseInt(yearMatch[1], 10);
+function episodeTitle(series, meta) {
+  const code = `S${String(meta.season).padStart(2, '0')}E${String(meta.episode ?? 0).padStart(2, '0')}`;
+  return `${series} — ${code}`;
+}
 
-  let quality = 'HD';
-  const tags = [];
-  if (/\b(2160p|4k|uhd)\b/i.test(clean)) { quality = '4K'; tags.push('4K'); }
-  else if (/\b1080p\b/i.test(clean)) { quality = '1080p'; tags.push('1080p'); }
-  else if (/\b720p\b/i.test(clean)) { quality = '720p'; tags.push('720p'); }
-
-  if (/\b(hdr|hdr10|dv|dolby\s*vision)\b/i.test(clean)) tags.push('HDR');
-  if (/\b(x265|h265|hevc)\b/i.test(clean)) tags.push('HEVC');
-  if (/\b(atmos|dts|truehd|ac3|eac3)\b/i.test(clean)) tags.push('Surround');
-  if (/\b(multi|vff|vfq|truefrench|french)\b/i.test(clean)) tags.push('VF / Multi');
-
-  // Strip technical tokens after year/episode to get clean display title
-  let title = clean
-    .replace(/\bS\d{1,2}\s*E\d{1,3}\b.*$/i, '')
-    .replace(/\b(19\d{2}|20\d{2})\b.*$/, '')
-    .replace(/\b(2160p|1080p|720p|480p|4k|uhd|bluray|bdrip|webrip|web-dl|webdl|hdr|hdr10|x264|x265|hevc|h264|h265|multi|french|vff|truefrench|ac3|dts|aac)\b.*$/i, '')
-    .replace(/[\[\(].*?[\]\)]/g, '')
-    .replace(/[-–]+$/, '')
-    .trim();
-
-  if (!title) title = clean;
-
-  return { title, year, season, episode, quality, tags };
+/** Fiche commune pour un fichier vidéo trouvé dans une source. */
+function itemFromFilename(fileName, { relativePath = '', id, sourceId, sourceType, sourceName, tag }) {
+  const meta = parseFilename(fileName);
+  const series = seriesNameFor(meta, relativePath || fileName);
+  return {
+    id,
+    title: series ? episodeTitle(series, meta) : meta.title,
+    year: meta.year,
+    season: meta.season,
+    episode: meta.episode,
+    series,
+    quality: meta.quality,
+    tags: [tag, ...meta.tags].filter(Boolean),
+    category: series ? 'Séries' : 'Films',
+    sourceType,
+    sourceId,
+    sourceName,
+    fileName: crossBasename(fileName)
+  };
 }
 
 /**
- * Detect media source type and extract clean stream/embed metadata from any URL or Drive ID.
+ * Reconnaît le type d'un lien collé : Drive, YouTube, Vimeo, HLS, DASH ou vidéo directe.
+ * Les schémas dangereux (javascript:, data:…) sont refusés.
  */
 export function analyzeMediaUrl(rawInput) {
-  const raw = (rawInput || '').trim();
+  const raw = String(rawInput || '').trim();
   if (!raw) return { sourceType: 'direct', url: '', playableUrl: '' };
 
-  // Google Drive Folder
   if (/drive\.google\.com\/.*\/folders\/([a-zA-Z0-9_-]+)/.test(raw)) {
     return { sourceType: 'drive-folder', url: raw, playableUrl: raw };
   }
 
-  // Google Drive File URL
-  const driveFile = raw.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)/);
+  const driveFile = raw.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([a-zA-Z0-9_-]+)/);
   if (driveFile) {
-    return {
-      sourceType: 'drive',
-      url: driveFile[1],
-      playableUrl: `https://drive.google.com/file/d/${driveFile[1]}/preview`
-    };
+    return { sourceType: 'drive', url: driveFile[1], playableUrl: `https://drive.google.com/file/d/${driveFile[1]}/preview` };
   }
 
-  // Raw Google Drive ID (no protocol, >= 20 chars)
-  if (!/^https?:\/\//i.test(raw) && !raw.startsWith('/') && /^[a-zA-Z0-9_-]{20,}$/.test(raw)) {
-    return {
-      sourceType: 'drive',
-      url: raw,
-      playableUrl: `https://drive.google.com/file/d/${raw}/preview`
-    };
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(raw) && !raw.includes('/') && /^[a-zA-Z0-9_-]{20,}$/.test(raw)) {
+    return { sourceType: 'drive', url: raw, playableUrl: `https://drive.google.com/file/d/${raw}/preview` };
   }
 
-  // YouTube
-  const yt = raw.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/);
+  const yt = raw.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   if (yt) {
-    return {
-      sourceType: 'embed',
-      url: raw,
-      playableUrl: `https://www.youtube-nocookie.com/embed/${yt[1]}?autoplay=1&rel=0`
-    };
+    return { sourceType: 'embed', url: raw, playableUrl: `https://www.youtube-nocookie.com/embed/${yt[1]}?autoplay=1&rel=0` };
   }
 
-  // Vimeo
-  const vimeo = raw.match(/vimeo\.com\/(\d+)/);
+  const vimeo = raw.match(/vimeo\.com\/(?:video\/)?(\d+)/);
   if (vimeo) {
-    return {
-      sourceType: 'embed',
-      url: raw,
-      playableUrl: `https://player.vimeo.com/video/${vimeo[1]}?autoplay=1`
-    };
+    return { sourceType: 'embed', url: raw, playableUrl: `https://player.vimeo.com/video/${vimeo[1]}?autoplay=1` };
   }
 
-  // HLS Stream
-  if (/\.m3u8(\?|$)/i.test(raw)) {
-    return { sourceType: 'hls', url: raw, playableUrl: raw };
-  }
+  const safe = safeUrl(raw, { allowBlob: false });
+  if (!safe) return { sourceType: 'invalid', url: '', playableUrl: '' };
 
-  // MPEG-DASH
-  if (/\.mpd(\?|$)/i.test(raw)) {
-    return { sourceType: 'dash', url: raw, playableUrl: raw };
-  }
-
-  return { sourceType: 'direct', url: raw, playableUrl: raw };
+  if (/\.m3u8(\?|#|$)/i.test(safe)) return { sourceType: 'hls', url: safe, playableUrl: safe };
+  if (/\.mpd(\?|#|$)/i.test(safe)) return { sourceType: 'dash', url: safe, playableUrl: safe };
+  return { sourceType: 'direct', url: safe, playableUrl: safe };
 }
 
-/**
- * Generates a sleek minimalist SVG poster data URI for local/NAS items without cover art.
- */
-export function generatePosterDataUri(title = 'Keibstream', subtitle = 'NAS / Vidéo', seed = 0) {
+/** Affiche générée (SVG) pour les vidéos sans jaquette. */
+export function generatePosterDataUri(title = 'Keibstream', subtitle = 'Vidéo', seed = 0) {
   const palettes = [
     ['#161b26', '#2a2015', '#e0a44b'],
     ['#141c24', '#162836', '#56a8e8'],
@@ -138,34 +111,39 @@ export function generatePosterDataUri(title = 'Keibstream', subtitle = 'NAS / Vi
     ['#1a1a22', '#262432', '#c8b273']
   ];
   let hash = seed;
-  for (let i = 0; i < title.length; i++) hash = ((hash << 5) - hash) + title.charCodeAt(i);
+  const t = String(title || 'Keibstream');
+  for (let i = 0; i < t.length; i++) hash = ((hash << 5) - hash) + t.charCodeAt(i);
   const [c1, c2, acc] = palettes[Math.abs(hash) % palettes.length];
+  const xml = (s) => s.replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[m]));
 
-  const cleanTitle = String(title).length > 24 ? String(title).slice(0, 23).trim() + '…' : String(title);
-  const safeTitle = cleanTitle.replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
-  const safeSub = String(subtitle).slice(0, 24).replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
+  // Titre sur deux lignes au maximum
+  const words = t.split(/\s+/);
+  const lines = [''];
+  for (const w of words) {
+    const cur = lines[lines.length - 1];
+    if ((cur + ' ' + w).trim().length > 20 && cur) {
+      if (lines.length === 2) { lines[1] = (lines[1] + ' ' + w).slice(0, 19).trim() + '…'; break; }
+      lines.push(w);
+    } else {
+      lines[lines.length - 1] = (cur + ' ' + w).trim();
+    }
+  }
+  const startY = lines.length === 2 ? 452 : 482;
+  const titleSvg = lines.map((l, i) => `<text x="42" y="${startY + i * 30}" fill="#f5f3ee" font-family="system-ui,sans-serif" font-size="24" font-weight="700">${xml(l)}</text>`).join('');
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600">
-    <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${c1}"/>
-        <stop offset="100%" stop-color="${c2}"/>
-      </linearGradient>
-    </defs>
+    <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs>
     <rect width="400" height="600" fill="url(#bg)"/>
     <circle cx="310" cy="120" r="140" fill="${acc}" opacity="0.1"/>
     <rect x="28" y="28" width="344" height="544" rx="14" fill="none" stroke="${acc}" stroke-opacity="0.24" stroke-width="1.5"/>
     <polygon points="182,220 238,255 182,290" fill="${acc}" opacity="0.85"/>
-    <text x="42" y="482" fill="#f5f3ee" font-family="system-ui,sans-serif" font-size="22" font-weight="700">${safeTitle}</text>
-    <text x="42" y="516" fill="${acc}" font-family="system-ui,sans-serif" font-size="14" font-weight="600" letter-spacing="1.4">${safeSub.toUpperCase()}</text>
+    ${titleSvg}
+    <text x="42" y="526" fill="${acc}" font-family="system-ui,sans-serif" font-size="14" font-weight="600" letter-spacing="1.4">${xml(String(subtitle).slice(0, 26).toUpperCase())}</text>
   </svg>`;
-
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 
-/**
- * Capture a crisp frame thumbnail from a local Video File object via offscreen canvas.
- */
+/** Capture une image d'une vidéo locale pour servir de jaquette. */
 export function captureLocalVideoThumbnail(file) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -173,21 +151,23 @@ export function captureLocalVideoThumbnail(file) {
     video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
+    let done = false;
 
-    const cleanup = () => {
-      video.src = '';
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
       URL.revokeObjectURL(url);
+      resolve(result);
     };
-
-    const timer = setTimeout(() => { cleanup(); resolve({ poster: '', duration: 0 }); }, 4500);
+    const timer = setTimeout(() => finish({ poster: '', duration: 0 }), 4500);
 
     video.onloadedmetadata = () => {
       const duration = Number.isFinite(video.duration) ? Math.floor(video.duration) : 0;
-      const seekTo = duration > 15 ? Math.min(duration * 0.18, 60) : 0.5;
-      video.currentTime = seekTo;
-
       video.onseeked = () => {
-        clearTimeout(timer);
         try {
           const canvas = document.createElement('canvas');
           canvas.width = 400;
@@ -196,281 +176,456 @@ export function captureLocalVideoThumbnail(file) {
           const vw = video.videoWidth || 1280;
           const vh = video.videoHeight || 720;
           const scale = Math.max(400 / vw, 600 / vh);
-          const sw = vw * scale;
-          const sh = vh * scale;
-          ctx.drawImage(video, (400 - sw) / 2, (600 - sh) / 2, sw, sh);
-          const poster = canvas.toDataURL('image/jpeg', 0.72);
-          cleanup();
-          resolve({ poster, duration });
+          ctx.drawImage(video, (400 - vw * scale) / 2, (600 - vh * scale) / 2, vw * scale, vh * scale);
+          finish({ poster: canvas.toDataURL('image/jpeg', 0.72), duration });
         } catch {
-          cleanup();
-          resolve({ poster: '', duration });
+          finish({ poster: '', duration });
         }
       };
+      video.currentTime = duration > 15 ? Math.min(duration * 0.18, 60) : 0.5;
     };
-
-    video.onerror = () => {
-      clearTimeout(timer);
-      cleanup();
-      resolve({ poster: '', duration: 0 });
-    };
-
+    video.onerror = () => finish({ poster: '', duration: 0 });
     video.src = url;
   });
 }
 
 /* ==========================================================================
-   Keibstream Companion Server Connector (NAS / Docker / LAN / Tailscale)
+   Serveur compagnon Keibstream (NAS / Docker / réseau local / Tailscale)
    ========================================================================== */
 
 export class CompanionServerClient {
   constructor() {
-    this.connected = false;
+    this.connected = false; // serveur joignable ET accès accordé
+    this.reachable = false; // serveur joignable (peut demander un code)
+    this.authRequired = false;
     this.baseUrl = '';
     this.info = null;
+    this.lastError = '';
+    this.listeners = new Set();
+    this.syncing = false;
+    this.pushUserDataSoon = debounce(() => this.pushUserData().catch(() => {}), 2500);
+    store.subscribe((events) => {
+      if (events.includes('dirty') && this.connected && store.settings.syncEnabled !== false) this.pushUserDataSoon();
+    });
+  }
+
+  onChange(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  notify() {
+    for (const fn of this.listeners) {
+      try { fn(this); } catch (err) { console.error(err); }
+    }
   }
 
   getCandidateUrl() {
-    const configured = (store.settings.serverUrl || '').trim().replace(/\/+$/, '');
+    const configured = String(store.settings.serverUrl || '').trim().replace(/\/+$/, '');
     if (configured) return configured;
-    // If opened via http(s) on LAN / localhost / NAS (not GitHub Pages), probe same origin
-    if (
-      window.location.protocol.startsWith('http') &&
-      !window.location.hostname.endsWith('github.io')
-    ) {
-      return window.location.origin;
+    // Application ouverte depuis le serveur lui-même (pas depuis GitHub Pages)
+    if (location.protocol.startsWith('http') && !location.hostname.endsWith('github.io')) {
+      return location.origin;
     }
     return '';
   }
 
-  async checkHealth(customUrl = '') {
-    const base = (customUrl || this.getCandidateUrl()).replace(/\/+$/, '');
-    if (!base) {
-      this.connected = false;
-      this.info = null;
-      return null;
-    }
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3200);
-      const res = await fetch(`${base}/api/health`, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      if (data && data.app === 'keibstream-server') {
-        this.connected = true;
-        this.baseUrl = base;
-        this.info = data;
-        return data;
-      }
-    } catch {
-      // Server unavailable — standalone PWA mode continues seamlessly
-    }
-    this.connected = false;
-    this.info = null;
-    return null;
+  headers(extra = {}) {
+    const h = { ...extra };
+    if (store.settings.serverToken) h['X-Keibstream-Token'] = store.settings.serverToken;
+    return h;
   }
 
   apiUrl(path) {
     return `${this.baseUrl}${path}`;
   }
 
-  async syncFromServer() {
-    if (!this.connected) return 0;
-    const res = await fetch(this.apiUrl('/api/library'));
-    if (!res.ok) throw new Error('Impossible de lire la bibliothèque du serveur');
-    const data = await res.json();
-    const serverItems = (data.items || []).map((item) => ({
+  /** Appel à l'API du serveur ; lève une erreur lisible en cas d'échec. */
+  async request(path, { method = 'GET', body, timeout = 30000, raw = false } = {}) {
+    if (!this.baseUrl) throw new Error('Aucun serveur Keibstream configuré');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    let res;
+    try {
+      res = await fetch(this.apiUrl(path), {
+        method,
+        credentials: 'include',
+        headers: this.headers(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal
+      });
+    } catch (err) {
+      throw new Error(err.name === 'AbortError' ? 'Le serveur ne répond pas (délai dépassé)' : 'Serveur injoignable');
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.status === 401) {
+      this.connected = false;
+      this.authRequired = true;
+      this.notify();
+    }
+    if (raw) {
+      if (!res.ok) throw new Error(`Erreur du serveur (HTTP ${res.status})`);
+      return res;
+    }
+    let data = {};
+    try { data = await res.json(); } catch { /* réponse vide */ }
+    if (!res.ok) throw new Error(data.error || `Erreur du serveur (HTTP ${res.status})`);
+    return data;
+  }
+
+  async checkHealth(customUrl = '') {
+    const base = String(customUrl || this.getCandidateUrl()).trim().replace(/\/+$/, '');
+    const previous = this.connected;
+    if (!base) {
+      this.connected = this.reachable = false;
+      this.info = null;
+      if (previous) this.notify();
+      return null;
+    }
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(`${base}/api/health`, { credentials: 'include', headers: this.headers(), signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data && data.app === 'keibstream-server') {
+        this.baseUrl = base;
+        this.reachable = true;
+        this.authRequired = Boolean(data.authRequired);
+        this.connected = !data.authRequired || Boolean(data.authenticated);
+        this.info = data;
+        this.lastError = '';
+        this.notify();
+        return data;
+      }
+      throw new Error('Ce n’est pas un serveur Keibstream');
+    } catch (err) {
+      this.lastError = err.name === 'AbortError' ? 'Délai dépassé' : err.message;
+    }
+    this.connected = this.reachable = false;
+    this.info = null;
+    this.notify();
+    return null;
+  }
+
+  async login(code) {
+    const data = await this.request('/api/auth/login', { method: 'POST', body: { code: String(code || '').trim() } });
+    await store.updateSettings({ serverToken: data.token || '' });
+    await this.checkHealth(this.baseUrl);
+    return this.connected;
+  }
+
+  async logout() {
+    try { await this.request('/api/auth/logout', { method: 'POST' }); } catch { /* déjà déconnecté */ }
+    await store.updateSettings({ serverToken: '' });
+    await this.checkHealth(this.baseUrl);
+  }
+
+  /** Transforme une fiche du serveur en fiche de l'application (URL absolues). */
+  mapServerItem(item) {
+    const abs = (p) => (p ? this.apiUrl(p) : '');
+    return {
       ...item,
       sourceType: item.sourceType || 'nas',
-      streamUrl: item.streamPath ? this.apiUrl(item.streamPath) : item.streamUrl,
-      transcodeUrl: item.transcodePath ? this.apiUrl(item.transcodePath) : item.transcodeUrl,
-      poster: item.posterPath ? this.apiUrl(item.posterPath) : (item.poster || generatePosterDataUri(item.title, item.sourceName || 'NAS')),
-      subtitles: (item.subtitles || []).map((s) => ({
-        ...s,
-        url: s.path ? this.apiUrl(s.path) : s.url
-      }))
-    }));
-    if (serverItems.length) {
-      await store.upsertMany(serverItems);
+      url: abs(item.streamPath),
+      streamUrl: abs(item.streamPath),
+      transcodeUrl: abs(item.transcodePath),
+      poster: item.posterPath ? abs(item.posterPath) : generatePosterDataUri(item.series || item.title, item.sourceName || 'NAS'),
+      backdrop: item.posterPath ? abs(item.posterPath) : '',
+      subtitles: (item.subtitles || []).map((s) => ({ label: s.label, lang: s.lang, forced: s.forced, url: abs(s.path) }))
+    };
+  }
+
+  async syncFromServer() {
+    if (!this.connected || this.syncing) return 0;
+    this.syncing = true;
+    try {
+      const data = await this.request('/api/library');
+      const serverItems = (data.items || []).map((i) => this.mapServerItem(i));
+      await store.replaceServerItems(serverItems);
+      await store.setServerSources(data.sources || []);
+      if (store.settings.syncEnabled !== false) await this.pullUserData().catch(() => {});
+      return serverItems.length;
+    } finally {
+      this.syncing = false;
     }
-    return serverItems.length;
   }
 
   async addNasFolderSource(name, folderPath) {
-    if (!this.connected) throw new Error('Connectez d’abord un serveur compagnon Keibstream (Docker / NAS)');
-    const res = await fetch(this.apiUrl('/api/sources'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, type: 'nas-folder', path: folderPath })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Échec d’ajout du dossier NAS');
+    if (!this.connected) throw new Error('Connectez d’abord le serveur Keibstream (NAS / Docker)');
+    const data = await this.request('/api/sources', { method: 'POST', body: { name, type: 'nas-folder', path: folderPath }, timeout: 300000 });
+    await this.syncFromServer();
+    return data;
+  }
+
+  async addWebDavSource({ name, url, username, password }) {
+    const data = await this.request('/api/webdav/sources', { method: 'POST', body: { name, url, username, password }, timeout: 300000 });
     await this.syncFromServer();
     return data;
   }
 
   async rescanServer() {
-    if (!this.connected) throw new Error('Serveur compagnon non connecté');
-    const res = await fetch(this.apiUrl('/api/sources/scan'), { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Erreur de scan NAS');
+    if (!this.connected) throw new Error('Serveur Keibstream non connecté');
+    const data = await this.request('/api/sources/scan', { method: 'POST', timeout: 600000 });
     await this.syncFromServer();
     return data;
   }
 
-  async getServerSources() {
-    if (!this.connected) return [];
-    const res = await fetch(this.apiUrl('/api/sources'));
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.sources || [];
+  async deleteServerSource(sourceId) {
+    if (!this.connected) throw new Error('Serveur Keibstream non connecté');
+    await this.request(`/api/sources/${encodeURIComponent(sourceId)}`, { method: 'DELETE' });
+    await store.removeSource(sourceId, true);
   }
 
-  async deleteServerSource(sourceId) {
+  async getMediaInfo(itemId) {
+    if (!this.connected) return null;
+    try {
+      const data = await this.request(`/api/media/${encodeURIComponent(itemId)}/info`, { timeout: 20000 });
+      return {
+        ...data,
+        embeddedSubtitles: (data.embeddedSubtitles || []).map((s) => ({ ...s, url: this.apiUrl(s.path) }))
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  playlistUrl() {
+    return this.apiUrl('/api/playlist.m3u');
+  }
+
+  async downloadPlaylist() {
+    const res = await this.request('/api/playlist.m3u', { raw: true });
+    return res.text();
+  }
+
+  /* ---- Profils, reprises et favoris partagés entre appareils ---- */
+
+  async pullUserData() {
     if (!this.connected) return;
-    await fetch(this.apiUrl(`/api/sources/${encodeURIComponent(sourceId)}`), { method: 'DELETE' });
-    await store.removeSource(sourceId, true);
+    const data = await this.request('/api/userdata', { timeout: 15000 });
+    await store.applySyncData(data);
+    // Envoie aussi ce que cet appareil sait et que le serveur n'a pas encore
+    await this.pushUserData();
+  }
+
+  async pushUserData() {
+    if (!this.connected || store.settings.syncEnabled === false) return;
+    const payload = store.buildSyncPayload();
+    store.dirty.clear();
+    const merged = await this.request('/api/userdata', { method: 'POST', body: payload, timeout: 20000 });
+    await store.applySyncData(merged);
+  }
+
+  /* ---- DLNA ---- */
+
+  async dlnaDevices() {
+    return (await this.request('/api/dlna/devices')).devices || [];
+  }
+
+  async dlnaDiscover() {
+    return (await this.request('/api/dlna/discover', { method: 'POST', timeout: 15000 })).devices || [];
+  }
+
+  async dlnaAdd(location) {
+    return this.request('/api/dlna/add', { method: 'POST', body: { location }, timeout: 15000 });
+  }
+
+  async dlnaCast(payload) {
+    return this.request('/api/dlna/cast', { method: 'POST', body: payload, timeout: 20000 });
+  }
+
+  async dlnaControl(deviceId, action, value) {
+    return this.request('/api/dlna/control', { method: 'POST', body: { deviceId, action, value }, timeout: 10000 });
   }
 }
 
 export const companion = new CompanionServerClient();
 
 /* ==========================================================================
-   WebDAV Scanner (Synology, QNAP, Nextcloud, OwnCloud, Freebox, kDrive)
+   WebDAV (Synology, QNAP, Nextcloud, ownCloud, Freebox, kDrive…)
    ========================================================================== */
 
-export async function scanWebDavSource({ name, url, username = '', password = '' }) {
-  const cleanUrl = url.trim().replace(/\/+$/, '');
-  if (!cleanUrl) throw new Error('URL WebDAV requise');
+function parseMultistatusXml(xmlText, baseUrl) {
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  const out = [];
+  for (const r of Array.from(doc.getElementsByTagNameNS('*', 'response'))) {
+    const hrefEl = r.getElementsByTagNameNS('*', 'href')[0];
+    if (!hrefEl) continue;
+    const href = hrefEl.textContent.trim();
+    const isDir = r.getElementsByTagNameNS('*', 'collection').length > 0;
+    let abs;
+    try { abs = new URL(href, baseUrl).href; } catch { continue; }
+    const sizeEl = r.getElementsByTagNameNS('*', 'getcontentlength')[0];
+    out.push({ href: abs, isDir, size: sizeEl ? Number(sizeEl.textContent) || 0 : 0 });
+  }
+  return out;
+}
 
-  const sourceId = 'webdav-' + Date.now().toString(36);
-  let files = [];
-
-  if (companion.connected) {
-    // Use Companion Server WebDAV proxy (zero CORS issues, Range streaming supported!)
-    const res = await fetch(companion.apiUrl('/api/webdav/browse'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: cleanUrl, username, password, depth: 2 })
+/** Parcours WebDAV directement depuis le navigateur (le NAS doit autoriser CORS). */
+async function browseWebDavDirect(rootUrl, authHeader, maxDepth = 3, maxFiles = 2000) {
+  const root = rootUrl.endsWith('/') ? rootUrl : rootUrl + '/';
+  const files = [];
+  const subs = [];
+  const queue = [{ url: root, depth: 0 }];
+  const seen = new Set();
+  while (queue.length && files.length < maxFiles) {
+    const { url, depth } = queue.shift();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const headers = { Depth: '1', 'Content-Type': 'application/xml; charset=utf-8' };
+    if (authHeader) headers.Authorization = authHeader;
+    const res = await fetch(url, {
+      method: 'PROPFIND',
+      headers,
+      body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>'
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Erreur WebDAV serveur');
-    files = (data.files || []).map((f) => ({
-      name: f.name,
-      streamUrl: companion.apiUrl(`/api/webdav/stream?url=${encodeURIComponent(f.url)}&u=${encodeURIComponent(username)}&p=${encodeURIComponent(password)}`)
-    }));
-  } else {
-    // Direct browser PROPFIND (works when NAS/Nextcloud allows CORS)
-    const headers = { Depth: '1', 'Content-Type': 'application/xml' };
-    if (username) headers.Authorization = 'Basic ' + btoa(`${username}:${password}`);
-    const res = await fetch(cleanUrl, { method: 'PROPFIND', headers });
-    if (!res.ok && res.status !== 207) {
-      throw new Error(`WebDAV HTTP ${res.status}. Astuce : activez CORS sur votre NAS ou passez par le serveur Docker Keibstream.`);
+    if (res.status !== 207 && !res.ok) {
+      if (depth === 0) throw new Error(`WebDAV HTTP ${res.status}${res.status === 401 ? ' : identifiants refusés' : ''}`);
+      continue;
     }
-    const xmlText = await res.text();
-    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
-    const responses = Array.from(doc.getElementsByTagNameNS('*', 'response'));
-    const origin = new URL(cleanUrl).origin;
-
-    for (const r of responses) {
-      const hrefEl = r.getElementsByTagNameNS('*', 'href')[0];
-      if (!hrefEl) continue;
-      const href = decodeURIComponent(hrefEl.textContent.trim());
-      const fileName = href.split('/').filter(Boolean).pop() || '';
-      if (!isVideoFilename(fileName)) continue;
-      const absUrl = href.startsWith('http') ? href : origin + (href.startsWith('/') ? href : '/' + href);
-      files.push({ name: fileName, streamUrl: absUrl });
+    for (const entry of parseMultistatusXml(await res.text(), url)) {
+      if (!entry.href.startsWith(root) || entry.href === url) continue;
+      const name = decodeURIComponent(entry.href.replace(/\/$/, '').split('/').pop() || '');
+      if (entry.isDir) {
+        if (depth + 1 <= maxDepth && !/^(\.|@eaDir|#recycle)/i.test(name)) queue.push({ url: entry.href, depth: depth + 1 });
+      } else if (isVideoFilename(name) && !/\bsample\b/i.test(name)) {
+        files.push({ name, url: entry.href, size: entry.size, rel: decodeURIComponent(entry.href.slice(root.length)) });
+      } else if (SUBTITLE_EXTENSIONS.has(extOf(name))) {
+        subs.push({ name, url: entry.href });
+      }
     }
   }
+  return { files, subs };
+}
 
+export async function scanWebDavSource({ name, url, username = '', password = '' }) {
+  const cleanUrl = String(url || '').trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) throw new Error('Adresse WebDAV invalide (elle doit commencer par http:// ou https://)');
+
+  // Avec le serveur : identifiants gardés côté serveur, lecture par le serveur (Range, pas de CORS)
+  if (companion.connected) {
+    const data = await companion.addWebDavSource({ name, url: cleanUrl, username, password });
+    return data.scanned || 0;
+  }
+
+  if (username) {
+    throw new Error('Un WebDAV protégé par mot de passe nécessite le serveur Keibstream : le navigateur ne peut pas lire une vidéo protégée sans exposer le mot de passe.');
+  }
+
+  const sourceId = 'webdav-' + hashString(cleanUrl);
+  const { files, subs } = await browseWebDavDirect(cleanUrl, '');
   const items = files.map((f, idx) => {
-    const meta = parseMediaFilename(f.name);
+    const base = f.name.replace(/\.[^.]+$/, '');
+    const subtitles = subs
+      .filter((s) => s.name.startsWith(base + '.') || s.name.startsWith(base + '_'))
+      .map((s) => {
+        const suffix = s.name.slice(base.length).replace(/\.(srt|vtt)$/i, '');
+        const lang = detectLang(suffix);
+        return { label: lang ? lang.toUpperCase() : 'Sous-titres', lang, url: s.url, needsConversion: /\.srt$/i.test(s.name) };
+      });
+    const item = itemFromFilename(f.name, { relativePath: f.rel, id: 'wd-' + hashString(f.url), sourceId, sourceType: 'webdav-direct', sourceName: name || 'WebDAV', tag: 'WebDAV' });
     return {
-      id: `${sourceId}-${idx}`,
-      title: meta.title,
-      year: meta.year,
-      season: meta.season,
-      episode: meta.episode,
-      quality: meta.quality,
-      tags: ['WebDAV', ...meta.tags],
-      category: meta.season ? 'Séries' : 'Autre',
-      sourceType: 'webdav',
-      sourceId,
-      url: f.streamUrl,
-      streamUrl: f.streamUrl,
-      poster: generatePosterDataUri(meta.title, name || 'WebDAV', idx),
-      synopsis: `Diffusé en direct depuis votre serveur WebDAV (${name || cleanUrl}).`
+      ...item,
+      url: f.url,
+      streamUrl: f.url,
+      fileSize: f.size,
+      subtitles,
+      poster: generatePosterDataUri(item.series || item.title, name || 'WebDAV', idx),
+      synopsis: ''
     };
   });
 
-  await store.addSource({
-    id: sourceId,
-    name: name || 'NAS WebDAV',
-    type: 'webdav',
-    config: { url: cleanUrl, username },
-    itemCount: items.length
-  });
+  await store.addSource({ id: sourceId, name: name || 'WebDAV', type: 'webdav', config: { url: cleanUrl }, itemCount: items.length });
   await store.upsertMany(items, sourceId);
   return items.length;
 }
 
 /* ==========================================================================
-   Jellyfin / Emby Server Importer
+   Jellyfin / Emby
    ========================================================================== */
 
 export async function connectJellyfinSource({ name, serverUrl, apiKey, userId = '' }) {
-  const base = serverUrl.trim().replace(/\/+$/, '');
-  if (!base || !apiKey) throw new Error('URL serveur Jellyfin/Emby et clé API requis');
+  const base = String(serverUrl || '').trim().replace(/\/+$/, '');
+  const key = String(apiKey || '').trim();
+  if (!/^https?:\/\//i.test(base) || !key) throw new Error('Adresse du serveur Jellyfin / Emby (http…) et clé API requises');
 
   const headers = {
-    'X-Emby-Token': apiKey.trim(),
-    'X-MediaBrowser-Token': apiKey.trim(),
+    'X-Emby-Token': key,
+    'X-MediaBrowser-Token': key,
+    Authorization: `MediaBrowser Client="Keibstream", Device="Navigateur", DeviceId="keibstream-web", Version="4.0.0", Token="${key}"`,
     Accept: 'application/json'
   };
 
-  let uid = userId.trim();
+  let uid = String(userId || '').trim();
   if (!uid) {
     const usersRes = await fetch(`${base}/Users`, { headers });
-    if (!usersRes.ok) throw new Error(`Impossible de joindre Jellyfin/Emby (HTTP ${usersRes.status})`);
+    if (!usersRes.ok) throw new Error(`Impossible de joindre Jellyfin / Emby (HTTP ${usersRes.status})`);
     const users = await usersRes.json();
-    if (!users.length) throw new Error('Aucun utilisateur trouvé sur le serveur');
-    uid = users[0].Id;
+    if (!Array.isArray(users) || !users.length) throw new Error('Aucun utilisateur trouvé sur le serveur');
+    uid = (users.find((u) => u.Policy && u.Policy.IsAdministrator) || users[0]).Id;
   }
 
-  const itemsRes = await fetch(
-    `${base}/Users/${encodeURIComponent(uid)}/Items?IncludeItemTypes=Movie,Episode&Recursive=true&Fields=Overview,Genres,ProductionYear,RunTimeTicks,CommunityRating&Limit=250`,
-    { headers }
-  );
-  if (!itemsRes.ok) throw new Error(`Échec lecture catalogue Jellyfin (HTTP ${itemsRes.status})`);
-  const payload = await itemsRes.json();
-  const sourceId = 'jf-' + Date.now().toString(36);
+  const fields = 'Overview,Genres,ProductionYear,RunTimeTicks,CommunityRating,MediaStreams';
+  const pageSize = 500;
+  const all = [];
+  for (let start = 0; start < 20000; start += pageSize) {
+    const res = await fetch(
+      `${base}/Users/${encodeURIComponent(uid)}/Items?IncludeItemTypes=Movie,Episode&Recursive=true&Fields=${fields}&SortBy=SortName&StartIndex=${start}&Limit=${pageSize}`,
+      { headers }
+    );
+    if (!res.ok) throw new Error(`Lecture du catalogue Jellyfin impossible (HTTP ${res.status})`);
+    const payload = await res.json();
+    const batch = payload.Items || [];
+    all.push(...batch);
+    if (batch.length < pageSize || all.length >= (payload.TotalRecordCount || 0)) break;
+  }
 
-  const items = (payload.Items || []).map((entry) => {
-    const streamUrl = `${base}/Videos/${entry.Id}/stream?static=true&api_key=${encodeURIComponent(apiKey.trim())}`;
-    const posterUrl = entry.ImageTags && entry.ImageTags.Primary
-      ? `${base}/Items/${entry.Id}/Images/Primary?fillWidth=480&quality=88&api_key=${encodeURIComponent(apiKey.trim())}`
-      : generatePosterDataUri(entry.Name, 'Jellyfin');
-
+  const sourceId = 'jf-' + hashString(base + '|' + uid);
+  const k = encodeURIComponent(key);
+  const items = all.map((entry) => {
+    const streamUrl = `${base}/Videos/${entry.Id}/stream?static=true&api_key=${k}`;
+    const poster = entry.ImageTags && entry.ImageTags.Primary
+      ? `${base}/Items/${entry.Id}/Images/Primary?fillWidth=480&quality=88&api_key=${k}`
+      : (entry.SeriesId ? `${base}/Items/${entry.SeriesId}/Images/Primary?fillWidth=480&quality=88&api_key=${k}` : generatePosterDataUri(entry.SeriesName || entry.Name, 'Jellyfin'));
+    const backdrop = entry.BackdropImageTags && entry.BackdropImageTags.length
+      ? `${base}/Items/${entry.Id}/Images/Backdrop?fillWidth=1280&quality=80&api_key=${k}`
+      : poster;
+    const subtitles = (entry.MediaStreams || [])
+      .filter((s) => s.Type === 'Subtitle' && (s.IsTextSubtitleStream || /srt|subrip|vtt|ass/i.test(s.Codec || '')))
+      .map((s) => ({
+        label: s.DisplayTitle || s.Language || `Piste ${s.Index}`,
+        lang: (s.Language || '').slice(0, 2),
+        url: `${base}/Videos/${entry.Id}/${entry.Id}/Subtitles/${s.Index}/0/Stream.vtt?api_key=${k}`
+      }));
+    const isEpisode = entry.Type === 'Episode';
     return {
       id: `${sourceId}-${entry.Id}`,
-      title: entry.SeriesName ? `${entry.SeriesName} — ${entry.Name}` : entry.Name,
+      title: isEpisode && entry.SeriesName
+        ? `${entry.SeriesName} — S${String(entry.ParentIndexNumber || 0).padStart(2, '0')}E${String(entry.IndexNumber || 0).padStart(2, '0')}${entry.Name ? ' · ' + entry.Name : ''}`
+        : entry.Name,
       year: entry.ProductionYear || null,
       duration: entry.RunTimeTicks ? Math.floor(entry.RunTimeTicks / 10000000) : 0,
-      category: (entry.Genres && entry.Genres[0]) || 'Autre',
-      tags: ['Jellyfin', entry.Type === 'Episode' ? 'Série' : 'Film'],
-      saga: entry.SeriesName || '',
-      season: entry.ParentIndexNumber || null,
-      episode: entry.IndexNumber || null,
+      category: isEpisode ? 'Séries' : ((entry.Genres && entry.Genres[0]) || 'Films'),
+      tags: ['Jellyfin', ...(entry.Genres || []).slice(0, 2)],
+      series: isEpisode ? entry.SeriesName || '' : '',
+      season: isEpisode ? entry.ParentIndexNumber ?? null : null,
+      episode: isEpisode ? entry.IndexNumber ?? null : null,
       quality: 'HD',
       rating: entry.CommunityRating ? Number(entry.CommunityRating.toFixed(1)) : null,
       sourceType: 'jellyfin',
       sourceId,
+      sourceName: name || 'Jellyfin',
       url: streamUrl,
       streamUrl,
-      poster: posterUrl,
-      backdrop: posterUrl,
-      synopsis: entry.Overview || `Diffusé depuis ${name || 'Jellyfin / Emby'}.`
+      // Jellyfin sait transcoder lui-même en HLS quand le navigateur ne lit pas le fichier
+      fallbackUrl: `${base}/Videos/${entry.Id}/master.m3u8?MediaSourceId=${entry.Id}&VideoCodec=h264&AudioCodec=aac&api_key=${k}`,
+      subtitles,
+      poster,
+      backdrop,
+      synopsis: entry.Overview || ''
     };
   });
 
@@ -478,7 +633,7 @@ export async function connectJellyfinSource({ name, serverUrl, apiKey, userId = 
     id: sourceId,
     name: name || 'Jellyfin / Emby',
     type: 'jellyfin',
-    config: { serverUrl: base, userId: uid },
+    config: { serverUrl: base, userId: uid, apiKey: key },
     itemCount: items.length
   });
   await store.upsertMany(items, sourceId);
@@ -486,55 +641,66 @@ export async function connectJellyfinSource({ name, serverUrl, apiKey, userId = 
 }
 
 /* ==========================================================================
-   Plex Media Server Importer
+   Plex Media Server
    ========================================================================== */
 
 export async function connectPlexSource({ name, serverUrl, token }) {
-  const base = serverUrl.trim().replace(/\/+$/, '');
-  const tk = token.trim();
-  if (!base || !tk) throw new Error('URL serveur Plex et X-Plex-Token requis');
+  const base = String(serverUrl || '').trim().replace(/\/+$/, '');
+  const tk = String(token || '').trim();
+  if (!/^https?:\/\//i.test(base) || !tk) throw new Error('Adresse du serveur Plex (http…) et jeton X-Plex-Token requis');
+  const q = `X-Plex-Token=${encodeURIComponent(tk)}`;
+  const get = async (path) => {
+    const sep = path.includes('?') ? '&' : '?';
+    const res = await fetch(`${base}${path}${sep}${q}`, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`Plex inaccessible (HTTP ${res.status})`);
+    return res.json();
+  };
 
-  const secRes = await fetch(`${base}/library/sections?X-Plex-Token=${encodeURIComponent(tk)}`, {
-    headers: { Accept: 'application/json' }
-  });
-  if (!secRes.ok) throw new Error(`Plex inaccessible (HTTP ${secRes.status})`);
-  const secData = await secRes.json();
-  const sections = (secData.MediaContainer && secData.MediaContainer.Directory) || [];
-  const videoSections = sections.filter((s) => s.type === 'movie' || s.type === 'show');
-
-  const sourceId = 'plex-' + Date.now().toString(36);
+  const secData = await get('/library/sections');
+  const sections = ((secData.MediaContainer && secData.MediaContainer.Directory) || []).filter((s) => s.type === 'movie' || s.type === 'show');
+  const sourceId = 'plex-' + hashString(base);
   const items = [];
 
-  for (const sec of videoSections) {
-    const r = await fetch(`${base}/library/sections/${sec.key}/all?X-Plex-Token=${encodeURIComponent(tk)}`, {
-      headers: { Accept: 'application/json' }
-    });
-    if (!r.ok) continue;
-    const data = await r.json();
-    const list = (data.MediaContainer && data.MediaContainer.Metadata) || [];
-    for (const m of list) {
-      const part = m.Media && m.Media[0] && m.Media[0].Part && m.Media[0].Part[0];
+  for (const sec of sections) {
+    // type=4 : épisodes d'une bibliothèque de séries ; type=1 : films
+    const typeParam = sec.type === 'show' ? 4 : 1;
+    let data;
+    try {
+      data = await get(`/library/sections/${sec.key}/all?type=${typeParam}&X-Plex-Container-Start=0&X-Plex-Container-Size=5000`);
+    } catch {
+      continue;
+    }
+    for (const m of (data.MediaContainer && data.MediaContainer.Metadata) || []) {
+      const media = m.Media && m.Media[0];
+      const part = media && media.Part && media.Part[0];
       if (!part || !part.key) continue;
-      const streamUrl = `${base}${part.key}?X-Plex-Token=${encodeURIComponent(tk)}`;
-      const poster = m.thumb
-        ? `${base}${m.thumb}?X-Plex-Token=${encodeURIComponent(tk)}`
-        : generatePosterDataUri(m.title, 'Plex');
+      const streamUrl = `${base}${part.key}?${q}`;
+      const thumb = m.thumb || m.grandparentThumb;
+      const poster = thumb ? `${base}${thumb}?${q}` : generatePosterDataUri(m.grandparentTitle || m.title, 'Plex');
+      const isEpisode = m.type === 'episode';
+      const res = String(media.videoResolution || '').toLowerCase();
       items.push({
         id: `${sourceId}-${m.ratingKey}`,
-        title: m.title,
+        title: isEpisode
+          ? `${m.grandparentTitle} — S${String(m.parentIndex || 0).padStart(2, '0')}E${String(m.index || 0).padStart(2, '0')}${m.title ? ' · ' + m.title : ''}`
+          : m.title,
         year: m.year || null,
         duration: m.duration ? Math.floor(m.duration / 1000) : 0,
-        category: (m.Genre && m.Genre[0] && m.Genre[0].tag) || 'Autre',
-        tags: ['Plex', m.Media[0].videoResolution ? `${m.Media[0].videoResolution}p` : 'HD'],
-        quality: m.Media[0].videoResolution === '4k' ? '4K' : '1080p',
-        rating: m.rating || null,
+        category: isEpisode ? 'Séries' : ((m.Genre && m.Genre[0] && m.Genre[0].tag) || 'Films'),
+        tags: ['Plex', res ? (res === '4k' ? '4K' : `${res}p`) : 'HD'],
+        series: isEpisode ? m.grandparentTitle || '' : '',
+        season: isEpisode ? m.parentIndex ?? null : null,
+        episode: isEpisode ? m.index ?? null : null,
+        quality: res === '4k' ? '4K' : res === '1080' ? '1080p' : res === '720' ? '720p' : 'HD',
+        rating: m.rating || m.audienceRating || null,
         sourceType: 'plex',
         sourceId,
+        sourceName: name || 'Plex',
         url: streamUrl,
         streamUrl,
         poster,
-        backdrop: m.art ? `${base}${m.art}?X-Plex-Token=${encodeURIComponent(tk)}` : poster,
-        synopsis: m.summary || `Diffusé depuis votre serveur Plex (${name || base}).`
+        backdrop: m.art ? `${base}${m.art}?${q}` : poster,
+        synopsis: m.summary || ''
       });
     }
   }
@@ -543,7 +709,7 @@ export async function connectPlexSource({ name, serverUrl, token }) {
     id: sourceId,
     name: name || 'Plex Media Server',
     type: 'plex',
-    config: { serverUrl: base },
+    config: { serverUrl: base, token: tk },
     itemCount: items.length
   });
   await store.upsertMany(items, sourceId);
@@ -551,44 +717,65 @@ export async function connectPlexSource({ name, serverUrl, token }) {
 }
 
 /* ==========================================================================
-   IPTV / M3U & M3U8 Playlist Parser & Importer
+   IPTV / playlists M3U et M3U8
    ========================================================================== */
 
 export function parseM3U(text, sourceId = 'iptv', sourceName = 'IPTV') {
-  const lines = text.split(/\r?\n/);
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const items = [];
+  const seen = new Set();
   let current = null;
+  let group = '';
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
     if (!line) continue;
-
     if (line.startsWith('#EXTINF')) {
-      const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
-      const groupMatch = line.match(/group-title="([^"]*)"/i);
-      const titleMatch = line.match(/,(.*)$/);
-      current = {
-        title: (titleMatch ? titleMatch[1] : 'Flux IPTV').trim(),
-        poster: logoMatch ? logoMatch[1] : '',
-        group: groupMatch ? groupMatch[1].trim() : 'IPTV / Direct'
+      const attr = (n) => {
+        const m = line.match(new RegExp(`${n}="([^"]*)"`, 'i'));
+        return m ? m[1].trim() : '';
       };
-    } else if (!line.startsWith('#') && /^https?:\/\//i.test(line)) {
-      const title = (current && current.title) || line.split('/').pop() || 'Chaîne IPTV';
-      const isHls = /\.m3u8(\?|$)/i.test(line);
+      const durMatch = line.match(/^#EXTINF:\s*(-?\d+(?:\.\d+)?)/i);
+      // Le titre suit la première virgule hors guillemets (il peut lui-même contenir des virgules)
+      let title = '';
+      let inQuote = false;
+      for (let i = 0; i < line.length; i++) {
+        if (line[i] === '"') inQuote = !inQuote;
+        else if (line[i] === ',' && !inQuote) { title = line.slice(i + 1); break; }
+      }
+      current = {
+        title: (title || attr('tvg-name') || '').trim().slice(0, 200),
+        poster: safeUrl(attr('tvg-logo'), { allowBlob: false }),
+        group: (attr('group-title') || group).slice(0, 80),
+        duration: durMatch ? Math.max(0, Math.floor(Number(durMatch[1]))) : 0
+      };
+    } else if (line.startsWith('#EXTGRP:')) {
+      group = line.slice(8).trim().slice(0, 80);
+      if (current && !current.group) current.group = group;
+    } else if (!line.startsWith('#')) {
+      const url = safeUrl(line, { allowBlob: false });
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) { current = null; continue; }
+      seen.add(url);
+      const fallbackTitle = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || '') || 'Chaîne IPTV';
+      const title = (current && current.title) || fallbackTitle;
+      const isHls = /\.m3u8(\?|$)/i.test(url);
+      const isVod = Boolean(current && current.duration > 0) || /\.(mp4|mkv|avi|mov|webm)(\?|$)/i.test(url);
+      const meta = isVod ? parseFilename(title) : null;
       items.push({
-        id: `${sourceId}-${items.length}`,
-        title,
-        year: null,
-        duration: 0,
-        category: 'IPTV / Direct',
-        tags: ['IPTV', (current && current.group) || (isHls ? 'HLS' : 'Flux')],
-        quality: 'LIVE',
+        id: `${sourceId}-${hashString(url)}`,
+        title: meta && meta.year ? meta.title : title,
+        year: meta ? meta.year : null,
+        duration: (current && current.duration) || 0,
+        category: isVod ? 'Films' : 'IPTV / Direct',
+        tags: ['IPTV', (current && current.group) || (isHls ? 'HLS' : 'Flux')].filter(Boolean),
+        quality: isVod ? (meta ? meta.quality : 'HD') : 'LIVE',
         sourceType: isHls ? 'hls' : 'direct',
         sourceId,
-        url: line,
-        streamUrl: line,
+        sourceName,
+        url,
+        streamUrl: url,
         poster: (current && current.poster) || generatePosterDataUri(title, sourceName, items.length),
-        synopsis: `Flux issu de la playlist ${sourceName}${current && current.group ? ` — ${current.group}` : ''}.`
+        synopsis: current && current.group ? `${sourceName} — ${current.group}` : ''
       });
       current = null;
     }
@@ -597,90 +784,83 @@ export function parseM3U(text, sourceId = 'iptv', sourceName = 'IPTV') {
 }
 
 export async function importM3UFromUrl({ name, url }) {
-  const cleanUrl = url.trim();
-  if (!cleanUrl) throw new Error('URL de playlist M3U / M3U8 requise');
+  const cleanUrl = String(url || '').trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) throw new Error('Adresse de playlist M3U / M3U8 invalide (http:// ou https://)');
 
   let text = '';
   if (companion.connected) {
-    const res = await fetch(companion.apiUrl(`/api/proxy/m3u?url=${encodeURIComponent(cleanUrl)}`));
-    if (!res.ok) throw new Error(`Impossible de charger la playlist (HTTP ${res.status})`);
+    const res = await companion.request(`/api/proxy/m3u?url=${encodeURIComponent(cleanUrl)}`, { raw: true, timeout: 60000 });
     text = await res.text();
   } else {
-    const res = await fetch(cleanUrl);
+    let res;
+    try {
+      res = await fetch(cleanUrl);
+    } catch {
+      throw new Error('Playlist inaccessible depuis le navigateur (CORS). Passez par le serveur Keibstream ou importez le fichier .m3u.');
+    }
     if (!res.ok) throw new Error(`Playlist inaccessible (HTTP ${res.status})`);
     text = await res.text();
   }
-
   return importM3UText(name || 'Playlist IPTV', text, cleanUrl);
 }
 
 export async function importM3UText(name, text, url = '') {
-  const sourceId = 'iptv-' + Date.now().toString(36);
-  const items = parseM3U(text, sourceId, name);
+  const sourceId = 'iptv-' + hashString(url || name || String(Date.now()));
+  const items = parseM3U(text, sourceId, name || 'IPTV');
   if (!items.length) throw new Error('Aucun flux vidéo valide trouvé dans ce fichier M3U');
-
-  await store.addSource({
-    id: sourceId,
-    name: name || 'Playlist IPTV',
-    type: 'iptv',
-    config: { url },
-    itemCount: items.length
-  });
+  await store.addSource({ id: sourceId, name: name || 'Playlist IPTV', type: 'iptv', config: { url }, itemCount: items.length });
   await store.upsertMany(items, sourceId);
   return items.length;
 }
 
-/**
- * Generate a universal #EXTM3U playlist of the user's playable library
- * (ready for VLC, Kodi, Infuse, Smart TVs, Freebox, Android TV).
- */
+/** Playlist #EXTM3U de la bibliothèque (VLC, Kodi, Infuse, TV connectées…). */
 export function buildLibraryM3U(items) {
-  const lines = ['#EXTM3U x-tvg-url=""'];
+  const clean = (s) => String(s || '').replace(/[\r\n"]+/g, ' ').trim();
+  const lines = ['#EXTM3U'];
   for (const item of items) {
-    const url = resolveStreamUrl(item);
-    if (!url || url.startsWith('blob:') || item.sourceType === 'drive-folder') continue;
-    const logo = item.poster && item.poster.startsWith('http') ? ` tvg-logo="${item.poster}"` : '';
-    const group = ` group-title="${(item.category || 'Keibstream').replace(/"/g, '')}"`;
-    lines.push(`#EXTINF:-1${logo}${group},${item.title}${item.year ? ` (${item.year})` : ''}`);
+    let url = resolveStreamUrl(item);
+    if (!url || url.startsWith('blob:') || ['drive-folder', 'embed', 'drive'].includes(item.sourceType)) continue;
+    try { url = new URL(url, location.href).href; } catch { continue; }
+    const logo = /^https?:\/\//.test(item.poster || '') ? ` tvg-logo="${clean(item.poster)}"` : '';
+    const group = ` group-title="${clean(item.series || item.category || 'Keibstream').replace(/,/g, ' ')}"`;
+    lines.push(`#EXTINF:${item.duration || -1}${logo}${group},${clean(item.title)}${item.year ? ` (${item.year})` : ''}`);
     lines.push(url);
   }
   return lines.join('\n') + '\n';
 }
 
 /* ==========================================================================
-   Local Disk & Mounted NAS Drive Folder Scanner (File System Access API)
+   Dossiers locaux et disques réseau montés (File System Access API)
    ========================================================================== */
 
-async function collectFilesFromDirectoryHandle(dirHandle, pathPrefix = '', out = [], maxFiles = 300) {
+async function collectFilesFromDirectoryHandle(dirHandle, pathPrefix = '', out = { videos: [], subs: [] }, maxFiles = 1500, depth = 0) {
+  if (depth > 6) return out;
   for await (const entry of dirHandle.values()) {
-    if (out.length >= maxFiles) break;
-    if (entry.kind === 'file' && isVideoFilename(entry.name)) {
-      const file = await entry.getFile();
-      out.push({ file, relativePath: pathPrefix ? `${pathPrefix}/${entry.name}` : entry.name });
-    } else if (entry.kind === 'directory' && !entry.name.startsWith('.')) {
-      await collectFilesFromDirectoryHandle(entry, pathPrefix ? `${pathPrefix}/${entry.name}` : entry.name, out, maxFiles);
+    if (out.videos.length >= maxFiles) break;
+    const rel = pathPrefix ? `${pathPrefix}/${entry.name}` : entry.name;
+    if (entry.kind === 'file') {
+      if (isVideoFilename(entry.name) && !/\bsample\b/i.test(entry.name)) out.videos.push({ file: await entry.getFile(), relativePath: rel });
+      else if (SUBTITLE_EXTENSIONS.has(extOf(entry.name))) out.subs.push({ file: await entry.getFile(), relativePath: rel });
+    } else if (entry.kind === 'directory' && !/^(\.|@eaDir|#recycle|\$RECYCLE)/i.test(entry.name)) {
+      await collectFilesFromDirectoryHandle(entry, rel, out, maxFiles, depth + 1);
     }
   }
   return out;
 }
 
 export async function pickLocalNasFolder() {
-  if (!('showDirectoryPicker' in window)) {
-    throw new Error('UNSUPPORTED_DIR_PICKER');
-  }
+  if (!('showDirectoryPicker' in window)) throw new Error('UNSUPPORTED_DIR_PICKER');
   const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
-  const sourceId = 'localdir-' + Date.now().toString(36);
+  const sourceId = 'localdir-' + hashString(dirHandle.name + Date.now());
   await store.saveDirectoryHandle(sourceId, dirHandle);
-
   const collected = await collectFilesFromDirectoryHandle(dirHandle);
-  if (!collected.length) throw new Error('Aucun fichier vidéo trouvé dans ce dossier');
-
+  if (!collected.videos.length) throw new Error('Aucun fichier vidéo trouvé dans ce dossier');
   return registerLocalFiles(collected, sourceId, dirHandle.name);
 }
 
 export async function rescanSavedLocalFolder(source) {
   const handle = await store.getDirectoryHandle(source.id);
-  if (!handle) throw new Error('Autorisation expirée — veuillez resélectionner ce dossier');
+  if (!handle) throw new Error('Autorisation expirée : resélectionnez ce dossier');
   const perm = await handle.requestPermission({ mode: 'read' });
   if (perm !== 'granted') throw new Error('Accès au dossier refusé');
   const collected = await collectFilesFromDirectoryHandle(handle);
@@ -688,120 +868,137 @@ export async function rescanSavedLocalFolder(source) {
 }
 
 export async function importLocalFileList(fileList, sourceName = 'Fichiers locaux') {
-  const collected = Array.from(fileList || [])
-    .filter((f) => isVideoFilename(f.name))
-    .map((file) => ({ file, relativePath: file.webkitRelativePath || file.name }));
-  if (!collected.length) throw new Error('Aucun fichier vidéo pris en charge sélectionné');
-  const sourceId = 'local-' + Date.now().toString(36);
+  const all = Array.from(fileList || []);
+  const collected = {
+    videos: all.filter((f) => isVideoFilename(f.name)).map((file) => ({ file, relativePath: file.webkitRelativePath || file.name })),
+    subs: all.filter((f) => SUBTITLE_EXTENSIONS.has(extOf(f.name))).map((file) => ({ file, relativePath: file.webkitRelativePath || file.name }))
+  };
+  if (!collected.videos.length) throw new Error('Aucun fichier vidéo pris en charge sélectionné');
+  const sourceId = 'local-' + hashString(sourceName + (collected.videos[0].relativePath || ''));
   return registerLocalFiles(collected, sourceId, sourceName);
 }
 
-async function registerLocalFiles(collected, sourceId, folderName) {
+async function registerLocalFiles({ videos, subs = [] }, sourceId, folderName) {
   const items = [];
-  for (let idx = 0; idx < collected.length; idx++) {
-    const { file, relativePath } = collected[idx];
-    const meta = parseMediaFilename(file.name);
-    const id = `${sourceId}-${idx}`;
+  for (let idx = 0; idx < videos.length; idx++) {
+    const { file, relativePath } = videos[idx];
+    // Identifiant stable : la reprise de lecture survit à un nouvel import du même dossier
+    const id = 'lf-' + hashString(`${relativePath}|${file.size}`);
+    const prev = store.localFileMap.get(id);
+    if (prev && prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
     const objectUrl = URL.createObjectURL(file);
-    store.localFileMap.set(id, { file, objectUrl });
 
-    // Capture quick frame thumbnail for first 24 items to stay snappy
+    // Sous-titres à côté de la vidéo : "Film.fr.srt", "Film.srt"…
+    const dir = relativePath.includes('/') ? relativePath.slice(0, relativePath.lastIndexOf('/') + 1) : '';
+    const baseName = file.name.replace(/\.[^.]+$/, '');
+    const subtitles = [];
+    for (const s of subs) {
+      const sDir = s.relativePath.includes('/') ? s.relativePath.slice(0, s.relativePath.lastIndexOf('/') + 1) : '';
+      if (sDir !== dir || !s.file.name.startsWith(baseName)) continue;
+      const suffix = s.file.name.slice(baseName.length).replace(/\.(srt|vtt)$/i, '');
+      if (suffix && !/^[._\-\s]/.test(suffix)) continue;
+      try {
+        const lang = detectLang(suffix);
+        subtitles.push({ label: lang ? lang.toUpperCase() : 'Sous-titres', lang, url: await subtitleFileToVttUrl(s.file), local: true });
+      } catch { /* sous-titre illisible ignoré */ }
+    }
+    store.localFileMap.set(id, { file, objectUrl, subtitles });
+
     let thumb = { poster: '', duration: 0 };
-    if (idx < 24) {
+    const existing = store.items.find((i) => i.id === id);
+    if (idx < 24 && !(existing && existing.poster && existing.poster.startsWith('data:image/jpeg'))) {
       thumb = await captureLocalVideoThumbnail(file);
     }
-
+    const base = itemFromFilename(file.name, { relativePath, id, sourceId, sourceType: 'local-file', sourceName: folderName, tag: 'Local' });
     items.push({
-      id,
-      title: meta.title,
-      year: meta.year,
-      duration: thumb.duration,
-      season: meta.season,
-      episode: meta.episode,
-      quality: meta.quality,
-      tags: ['Local / NAS', ...meta.tags],
-      category: meta.season ? 'Séries' : 'Autre',
-      sourceType: 'local-file',
-      sourceId,
+      ...base,
+      duration: thumb.duration || (existing && existing.duration) || 0,
       url: objectUrl,
       streamUrl: objectUrl,
-      poster: thumb.poster || generatePosterDataUri(meta.title, folderName, idx),
-      synopsis: `Fichier local / disque monté : ${relativePath} (${formatBytes(file.size)}).`
+      subtitles,
+      fileSize: file.size,
+      poster: thumb.poster || (existing && existing.poster) || generatePosterDataUri(base.series || base.title, folderName, idx),
+      synopsis: ''
     });
   }
 
-  await store.addSource({
-    id: sourceId,
-    name: folderName,
-    type: 'local-folder',
-    config: { folderName },
-    itemCount: items.length
-  });
+  await store.addSource({ id: sourceId, name: folderName, type: 'local-folder', config: { folderName }, itemCount: items.length });
   await store.upsertMany(items, sourceId);
   return items.length;
 }
 
 /* ==========================================================================
-   Optional TMDB Metadata Auto-Enrichment (French locale)
+   Fiches automatiques TMDB (en français)
    ========================================================================== */
 
 export async function enrichItemWithTmdb(item) {
-  const key = (store.settings.tmdbApiKey || '').trim();
-  if (!key) throw new Error('Ajoutez votre clé API TMDB gratuite dans Réglages pour enrichir les fiches');
+  const key = String(store.settings.tmdbApiKey || '').trim();
+  if (!key) throw new Error('Ajoutez votre clé API TMDB gratuite dans Réglages pour compléter les fiches');
 
-  const query = encodeURIComponent(item.title);
-  const yearParam = item.year ? `&year=${item.year}` : '';
-  const url = `https://api.themoviedb.org/3/search/multi?api_key=${encodeURIComponent(key)}&language=fr-FR&query=${query}${yearParam}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`TMDB HTTP ${res.status} — vérifiez votre clé API`);
+  const search = item.series || item.title.replace(/\s+—\s+S\d+E\d+.*$/, '');
+  const type = item.series ? 'tv' : 'multi';
+  const yearParam = item.year && !item.series ? `&year=${item.year}` : '';
+  const auth = key.length > 60 ? { headers: { Authorization: `Bearer ${key}` } } : {};
+  const keyParam = key.length > 60 ? '' : `api_key=${encodeURIComponent(key)}&`;
+  const res = await fetch(`https://api.themoviedb.org/3/search/${type}?${keyParam}language=fr-FR&query=${encodeURIComponent(search)}${yearParam}`, auth);
+  if (!res.ok) throw new Error(`TMDB HTTP ${res.status} : vérifiez votre clé API`);
   const data = await res.json();
-  const match = (data.results || []).find((r) => r.media_type === 'movie' || r.media_type === 'tv');
-  if (!match) throw new Error(`Aucun résultat TMDB pour "${item.title}"`);
+  const match = (data.results || []).find((r) => type === 'tv' || r.media_type === 'movie' || r.media_type === 'tv');
+  if (!match) throw new Error(`Aucun résultat TMDB pour « ${search} »`);
 
   const patch = {
-    title: match.title || match.name || item.title,
-    year: Number(((match.release_date || match.first_air_date || '').slice(0, 4))) || item.year,
+    year: item.series ? item.year : (Number((match.release_date || match.first_air_date || '').slice(0, 4)) || item.year),
     synopsis: match.overview || item.synopsis,
     rating: match.vote_average ? Number(match.vote_average.toFixed(1)) : item.rating,
     poster: match.poster_path ? `https://image.tmdb.org/t/p/w500${match.poster_path}` : item.poster,
     backdrop: match.backdrop_path ? `https://image.tmdb.org/t/p/w1280${match.backdrop_path}` : item.backdrop
   };
+  if (!item.series) patch.title = match.title || match.name || item.title;
   return store.updateItem(item.id, patch);
 }
 
 /* ==========================================================================
-   Playback URL Resolver & Helpers
+   Adresse de lecture et formats
    ========================================================================== */
 
-export function resolveStreamUrl(item, { preferTranscode = false, quality = 'auto' } = {}) {
+export function resolveStreamUrl(item, { preferTranscode = false, quality = '720p', start = 0, audio = null } = {}) {
   if (!item) return '';
 
-  // Session local file map
   if (item.sourceType === 'local-file') {
     const entry = store.localFileMap.get(item.id);
-    if (entry) return entry.objectUrl;
-    return item.streamUrl || item.url || '';
+    return entry ? entry.objectUrl : '';
   }
 
-  // NAS server transcoding when requested or needed
   if (preferTranscode && item.transcodeUrl) {
+    const params = new URLSearchParams();
+    params.set('quality', quality || '720p');
+    if (start > 0) params.set('start', String(Math.floor(start)));
+    if (audio !== null && audio !== undefined) params.set('audio', String(audio));
     const sep = item.transcodeUrl.includes('?') ? '&' : '?';
-    return `${item.transcodeUrl}${sep}quality=${encodeURIComponent(quality)}`;
+    return `${item.transcodeUrl}${sep}${params}`;
   }
-
-  if (item.streamUrl) return item.streamUrl;
 
   if (item.sourceType === 'drive') {
-    const id = item.url.replace(/^.*\/d\/([^/]+).*$/, '$1');
-    return `https://drive.google.com/file/d/${id}/preview`;
+    const id = String(item.url || '').replace(/^.*\/d\/([^/?#]+).*$/, '$1');
+    return `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
   }
 
-  return item.url || '';
+  return safeUrl(item.streamUrl || item.url || '');
 }
 
+/** La vidéo se lit dans la balise <video> (et non dans un lecteur intégré Drive / YouTube). */
 export function isNativeVideoItem(item) {
   if (!item) return false;
   return !['drive', 'drive-folder', 'embed'].includes(item.sourceType);
+}
+
+/** Vidéo locale dont le fichier n'est plus accessible (application rechargée). */
+export function isLocalFileMissing(item) {
+  return Boolean(item && item.sourceType === 'local-file' && !store.localFileMap.has(item.id));
+}
+
+export function posterFor(item) {
+  return safeImageUrl(item && item.poster) || generatePosterDataUri(item ? (item.series || item.title) : 'Keibstream', item ? (item.sourceName || item.category || '') : '');
 }
 
 export function formatBytes(bytes = 0) {
@@ -810,17 +1007,16 @@ export function formatBytes(bytes = 0) {
   let i = 0;
   let n = bytes;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return `${n.toFixed(i >= 2 ? 1 : 0)} ${units[i]}`;
+  return `${n.toFixed(i >= 2 ? 1 : 0).replace('.', ',')} ${units[i]}`;
 }
 
 export function formatDuration(seconds = 0) {
   const s = Math.max(0, Math.floor(seconds || 0));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (h > 0) return `${h} h ${String(m).padStart(2, '0')}`;
   if (m > 0) return `${m} min`;
-  return `${sec}s`;
+  return `${s % 60} s`;
 }
 
 export function formatTimecode(seconds = 0) {
