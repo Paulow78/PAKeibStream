@@ -120,17 +120,18 @@ export const NAS_PRESETS = [
 ];
 
 export const SHORTCUTS = [
-  { key: '/', desc: 'Recherche instantanée' },
-  { key: 'Espace / Entrée', desc: 'Lecture / Pause dans le lecteur' },
-  { key: '← / →', desc: 'Reculer / Avancer de 10 secondes (ou D-Pad en Mode TV)' },
-  { key: '↑ / ↓', desc: 'Volume +/- (ou navigation verticale en Mode TV)' },
-  { key: 'F', desc: 'Plein écran' },
-  { key: 'M', desc: 'Couper / Rétablir le son' },
-  { key: 'P', desc: 'Image dans l’image (PiP)' },
-  { key: 'C', desc: 'Ouvrir les options Sous-titres / Qualité' },
-  { key: 'T', desc: 'Basculer le Mode TV (10-foot Leanback)' },
+  { key: '/', desc: 'Rechercher' },
+  { key: 'Espace / K', desc: 'Lecture / pause' },
+  { key: '← / →  (J / L)', desc: 'Reculer / avancer de 10 s (flèches : navigation en mode TV)' },
+  { key: '↑ / ↓', desc: 'Volume (navigation verticale en mode TV)' },
+  { key: '0 … 9', desc: 'Aller à 0 % … 90 % de la vidéo' },
   { key: 'N', desc: 'Épisode suivant' },
-  { key: 'G / H', desc: 'Décaler les sous-titres de -0,1 s / +0,1 s' },
-  { key: 'Retour (navigateur ou télécommande)', desc: 'Revenir à l’écran précédent' },
-  { key: 'Échap', desc: 'Fermer le lecteur, modal ou panneau' }
+  { key: 'C', desc: 'Audio, sous-titres, qualité, vitesse, mise en veille' },
+  { key: 'S', desc: 'Changer de sous-titres' },
+  { key: 'G / H', desc: 'Décaler les sous-titres de −0,1 s / +0,1 s' },
+  { key: 'F', desc: 'Plein écran' },
+  { key: 'M', desc: 'Couper / rétablir le son' },
+  { key: 'P', desc: 'Image dans l’image' },
+  { key: 'T', desc: 'Mode TV (grand écran)' },
+  { key: 'Échap / Retour', desc: 'Fermer, revenir à l’écran précédent' }
 ];

@@ -1,25 +1,48 @@
 services:
   keibstream:
     build: .
-    container_name: keibstream-nas
+    container_name: keibstream
     restart: unless-stopped
-    # Recommandé sur Linux / Synology / QNAP / TrueNAS / Unraid / Raspberry Pi :
-    # permet la découverte SSDP automatique des Smart TVs DLNA/UPnP sur votre Wi-Fi.
-    # Sur Docker Desktop (Windows / macOS), commentez "network_mode: host" et décommentez "ports:".
+
+    # Réseau de l'hôte : nécessaire pour que les TV DLNA/UPnP soient trouvées
+    # automatiquement sur votre Wi-Fi (Linux, Synology, QNAP, TrueNAS, Unraid, Raspberry Pi).
+    # Sur Docker Desktop (Windows / macOS) : commentez « network_mode » et décommentez « ports ».
     network_mode: host
     # ports:
     #   - "8096:8096"
+
     environment:
       - TZ=Europe/Paris
       - PORT=8096
-      - DATA_DIR=/data
-      # Séparez plusieurs dossiers par ":" (ex: /media/films:/media/series)
+      # Code d'accès demandé à chaque nouvel appareil (fortement conseillé).
+      # Choisissez le vôtre ; laissez vide pour un accès libre à tout le réseau local.
+      - ACCESS_CODE=
+      # Dossiers indexés au démarrage, séparés par « : » (chemins DANS le conteneur)
       - MEDIA_DIRS=/media
+      # Dossiers que l'on peut ajouter depuis l'application (rien en dehors)
+      - MEDIA_ROOTS=/media
+      # Seulement si vous utilisez l'application hébergée ailleurs (ex. GitHub Pages en HTTPS
+      # avec un serveur derrière un proxy HTTPS) : adresses autorisées, séparées par des virgules
+      # - ALLOWED_ORIGINS=https://paulow78.github.io
+      # Adresse annoncée aux TV si la détection automatique se trompe d'interface réseau
+      # - PUBLIC_URL=http://192.168.1.50:8096
+      # Nom affiché dans l'application et sur les TV
+      # - SERVER_NAME=Keibstream du salon
+      # Accélération matérielle de la conversion : vaapi (Intel/AMD), qsv, nvenc
+      # - HWACCEL=vaapi
+      # Nombre maximal de conversions simultanées
+      # - MAX_TRANSCODES=2
+
+    # Pour HWACCEL=vaapi ou qsv sur un NAS Intel (Synology « plus », QNAP…) :
+    # devices:
+    #   - /dev/dri:/dev/dri
+
     volumes:
-      # Persistance de la configuration serveur
+      # Configuration du serveur (sources, sessions, profils synchronisés)
       - ./server/data:/data
       # ------------------------------------------------------------------
-      # Décommentez et adaptez la ligne correspondant à votre NAS :
+      # Vos vidéos, en lecture seule. Décommentez et adaptez la ligne de votre NAS.
+      # Plusieurs dossiers : montez-les sous /media (ex. /media/films, /media/series)
       # ------------------------------------------------------------------
       # Synology DSM :
       # - /volume1/video:/media:ro

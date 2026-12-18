@@ -21,9 +21,9 @@
   ],
   "shortcuts": [
     {
-      "name": "Mode TV",
+      "name": "Mode TV et récepteur",
       "short_name": "Mode TV",
-      "description": "Interface grand écran, pilotable à la télécommande",
+      "description": "Grand écran pilotable à la télécommande ou depuis un téléphone (code d’appairage)",
       "url": "./index.html?mode=tv",
       "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },

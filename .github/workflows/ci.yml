@@ -1,0 +1,49 @@
+name: Tests
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (Node 22 + FFmpeg)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer FFmpeg (test de conversion réelle)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Vérifier l'application web
+        run: npm run check
+      - name: Tests du serveur et de l'application
+        run: npm test
+
+  docker:
+    name: Image Docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image
+        run: docker build -t keibstream:ci .
+      - name: Démarrer et vérifier le serveur
+        run: |
+          mkdir -p media
+          docker run -d --name ks -p 8096:8096 -e ACCESS_CODE=ci-1234 -v "$PWD/media:/media:ro" keibstream:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8096/api/health; then break; fi
+            sleep 1
+          done
+          echo
+          docker exec ks ffmpeg -version | head -1
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8096/api/library)" = "401"
+          curl -fsS http://127.0.0.1:8096/ | grep -q Keibstream
+      - name: Journal du serveur
+        if: always()
+        run: docker logs ks || true

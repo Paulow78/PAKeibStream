@@ -1,4 +1,4 @@
-name: Deploy Keibstream PWA to GitHub Pages
+name: Publier l'application sur GitHub Pages
 
 on:
   push:
@@ -21,19 +21,36 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: GitHub Pages est-il activé ?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages n'est pas activé : publication ignorée. Pour publier, ouvrez Settings > Pages et choisissez « GitHub Actions » comme source."
+          fi
+      - name: Récupérer le code
+        if: steps.pages.outputs.enabled == 'true'
         uses: actions/checkout@v4
-      - name: Setup Pages
+      - name: Préparer Pages
+        if: steps.pages.outputs.enabled == 'true'
         uses: actions/configure-pages@v5
-      - name: Package static PWA
+      - name: Assembler l'application (sans le serveur)
+        if: steps.pages.outputs.enabled == 'true'
         run: |
           mkdir -p _site
           cp index.html manifest.webmanifest sw.js _site/
           cp -r assets css js _site/
-      - name: Upload artifact
+          touch _site/.nojekyll
+      - name: Envoyer
+        if: steps.pages.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: "_site"
-      - name: Deploy to GitHub Pages
+      - name: Publier
+        if: steps.pages.outputs.enabled == 'true'
         id: deployment
         uses: actions/deploy-pages@v4

@@ -1,0 +1,9 @@
+.git
+.github
+node_modules
+server/data
+media
+tests
+scripts
+*.log
+.DS_Store
